@@ -1,0 +1,128 @@
+"""Cafe layout (config/cafe_layout.yaml, mm) -> boxes, floor markers and robot poses in metres.
+
+Map frame = field frame: origin at the inner bottom-left corner of the field, x right, y up.
+"""
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+PKG_DIR = Path(__file__).resolve().parents[1]          # src/pinky_serving_sim
+LAYOUT = PKG_DIR / 'config' / 'cafe_layout.yaml'
+
+CARDBOARD = (0.72, 0.55, 0.36)
+CHAIR = (0.85, 0.70, 0.50)
+BACKREST = (0.62, 0.45, 0.28)
+WALL = (0.92, 0.92, 0.90)
+PINK = (1.00, 0.45, 0.70)
+
+
+@dataclass
+class Box:
+    name: str
+    center: tuple          # (x, y, z) m
+    size: tuple            # full size (x, y, z) m
+    color: tuple
+    collide: bool = True   # False = floor marking (seen by camera only, not lidar)
+    alpha: float = 1.0
+    kind: str = 'box'      # 'box' or 'cylinder' (size = (d, d, h))
+
+
+@dataclass
+class Layout:
+    field: tuple
+    boxes: list = field(default_factory=list)
+    poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
+    tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
+    raw: dict = field(default_factory=dict)
+
+
+def mm(v):
+    return v / 1000.0
+
+
+def load(path=LAYOUT):
+    c = yaml.safe_load(Path(path).read_text())
+    fw, fh = map(mm, c['field']['size'])
+    wh, wt = mm(c['field']['wall_height']), mm(c['field']['wall_thickness'])
+    out = Layout(field=(fw, fh), raw=c)
+    b = out.boxes
+
+    # walls: outside the inner floor so the floor stays exactly field.size
+    b += [Box('wall_south', (fw / 2, -wt / 2, wh / 2), (fw + 2 * wt, wt, wh), WALL),
+          Box('wall_north', (fw / 2, fh + wt / 2, wh / 2), (fw + 2 * wt, wt, wh), WALL),
+          Box('wall_west', (-wt / 2, fh / 2, wh / 2), (wt, fh, wh), WALL),
+          Box('wall_east', (fw + wt / 2, fh / 2, wh / 2), (wt, fh, wh), WALL)]
+
+    f = c['furniture']
+    tx, ty, tz = map(mm, f['table']['size'])
+    sx, sy, sz = map(mm, f['chair_seat']['size'])
+    bt, bh = mm(f['chair_back']['thickness']), mm(f['chair_back']['height'])
+    gap = mm(f['chair_gap'])
+
+    r = c['robot']
+    tray_off = mm(r['tray_offset_x'])
+    tray_x, tray_y = map(mm, r['tray'])
+    body_x = mm(r['body'][0])
+    serve_gap = mm(r['serve_gap'])
+
+    for name, t in c['tables'].items():
+        cx, cy = map(mm, t['center'])
+        out.tables[name] = (cx, cy)
+        b.append(Box(f'{name}_table', (cx, cy, tz / 2), (tx, ty, tz), CARDBOARD))
+        for side, d in (('L', -1), ('R', 1)):
+            seat_x = cx + d * (tx / 2 + gap + sx / 2)
+            b.append(Box(f'{name}_chair{side}_seat', (seat_x, cy, sz / 2), (sx, sy, sz), CHAIR))
+            back_x = cx + d * (tx / 2 + gap + sx - bt / 2)        # outer face of the seat
+            b.append(Box(f'{name}_chair{side}_back', (back_x, cy, bh / 2), (bt, sy, bh), BACKREST))
+        # serving stop: robot drives along x (yaw 0), tray (behind the body) centred on the table,
+        # tray side edge serve_gap from the table face
+        s = 1 if t['serve_side'] == 'up' else -1
+        y = cy + s * (ty / 2 + serve_gap + tray_y / 2)
+        x = cx - tray_off
+        out.poses[f'serve_{name}'] = (x, y, 0.0)
+        b.append(Box(f'{name}_serve_mark', (cx, y, 0.001), (tray_x, tray_y, 0.002), PINK, collide=False, alpha=0.8))
+
+    z = c['zones']
+    for name in ('pickup', 'waiting'):
+        x0, y0, x1, y1 = map(mm, z[name]['rect'])
+        b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
+                     tuple(z[name]['color']), collide=False, alpha=0.6))
+    tc = z['turn_circle']
+    d = mm(tc['diameter'])
+    b.append(Box('zone_turn_circle', (mm(tc['center'][0]), mm(tc['center'][1]), 0.0003), (d, d, 0.0006),
+                 (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
+
+    # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
+    foot_back = -tray_off + tray_x / 2            # base -> tray rear edge (0.19)
+    foot_len = foot_back + body_x / 2             # 0.25
+    wx0, wy0, wx1, wy1 = map(mm, z['waiting']['rect'])
+    out.poses['waiting'] = ((wx0 + wx1) / 2 + foot_back - foot_len / 2, (wy0 + wy1) / 2, 0.0)
+    px0, py0, px1, py1 = map(mm, z['pickup']['rect'])
+    out.poses['pickup'] = (px0 + mm(r['wall_gap']) + foot_back, (py0 + py1) / 2, 0.0)
+
+    a = c['doosan_arm']
+    ax, ay, ar = mm(a['base'][0]), mm(a['base'][1]), mm(a['radius'])
+    grey = (0.80, 0.82, 0.85)
+    b += [Box('doosan_base', (ax, ay, 0.06), (2 * ar, 2 * ar, 0.12), grey, collide=False, kind='cylinder'),
+          Box('doosan_link1', (ax, ay, 0.30), (0.09, 0.09, 0.36), grey, collide=False, kind='cylinder'),
+          Box('doosan_link2', (ax + 0.12, ay, 0.48), (0.30, 0.07, 0.07), grey, collide=False),
+          Box('doosan_gripper', (ax + 0.27, ay, 0.42), (0.04, 0.06, 0.12), (0.2, 0.3, 0.6), collide=False)]
+    return out
+
+
+def footprint(raw):
+    """Nav2 footprint polygon (body + tray), metres, base_footprint frame."""
+    r = raw['robot']
+    bx, by = map(mm, r['body'])
+    tx, ty = map(mm, r['tray'])
+    off = mm(r['tray_offset_x'])
+    front, back = off + tx / 2, off - tx / 2      # tray front edge (-0.06) and rear edge (-0.19)
+    pts = [[bx / 2, by / 2], [bx / 2, -by / 2], [front, -by / 2], [front, -ty / 2],
+           [back, -ty / 2], [back, ty / 2], [front, ty / 2], [front, by / 2]]
+    return [[round(x, 3), round(y, 3)] for x, y in pts]
+
+
+def turn_diameter(raw):
+    return 2 * max(math.hypot(x, y) for x, y in footprint(raw))

@@ -1,0 +1,43 @@
+# 핑키 서빙 카페 배치 (단위 mm, 축구 경기장 안쪽 왼쪽 아래 모서리 = 원점, x 오른쪽 · y 위쪽)
+# 이 파일이 원본입니다. 고친 뒤 다시 만들기:
+#   python3 -m pinky_serving_sim.generate      (워크스페이스 루트에서, 또는 ros2 run pinky_serving_sim generate)
+# → worlds/cafe.world (MuJoCo/Gazebo SDF), maps/cafe.yaml+pgm (Nav2 지도), config/poses.yaml, docs/assets/layout.png
+#
+# 맵 좌표 = 이 좌표 / 1000 (m). 도면 숫자를 그대로 맵 좌표로 읽을 수 있게 맞춰 두었습니다.
+
+field:
+  size: [2400, 1800]         # 안쪽 바닥 (가로 x, 세로 y)
+  wall_height: 200
+  wall_thickness: 20         # 시뮬레이션용 가정값 (실측 아님)
+
+furniture:
+  table: {size: [220, 220, 220]}            # 막힌 박스, 윗판 돌출 없음
+  chair_seat: {size: [120, 120, 140]}       # 좌석 박스
+  chair_back: {thickness: 22, height: 230}  # 등받이: 좌석 바깥 면에 붙임 (골판지 2겹)
+  chair_gap: 20                             # 테이블 옆면 ~ 의자 간격
+
+# 테이블 중심. 의자는 테이블 왼쪽·오른쪽(x 방향)에 1개씩, 서빙은 통로 쪽 면(serve_side)에서.
+# 벽~테이블 100 + 테이블 220 = 320 → 가운데 통로 1800 - 2×320 = 1160 (도면의 "통로 1160")
+tables:
+  T1: {center: [1050, 1590], serve_side: down}
+  T2: {center: [1850, 1590], serve_side: down}
+  T3: {center: [1050, 210], serve_side: up}
+  T4: {center: [1850, 210], serve_side: up}
+
+# 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
+zones:
+  pickup: {rect: [0, 700, 350, 1100], color: [0.20, 0.55, 0.95]}   # 350×400, 두산 팔 쪽 벽
+  waiting: {rect: [20, 300, 350, 600], color: [0.95, 0.75, 0.10]}  # 330×300
+  turn_circle: {center: [1450, 900], diameter: 600}                 # 회전 공간 Ø600 표시
+
+# 핑키 + 트레이. 트레이는 로봇 뒤쪽, 로봇 진행 방향에 가로로 놓임.
+# 회전 지름: 트레이 모서리까지 √(190² + 125²) ≈ 227 → 약 Ø455 (도면 "약 440")
+robot:
+  body: [120, 120]           # 핑키 몸체 (x 앞뒤, y 좌우), base_footprint 중심
+  tray: [130, 250]           # 트레이 (x 앞뒤, y 좌우)
+  tray_offset_x: -125        # 트레이 중심 = 몸체 뒤 끝(-60) - 65
+  serve_gap: 60              # 서빙 정지 시 트레이 옆 끝 ~ 테이블 면 간격 (도면 "60")
+  wall_gap: 20               # 픽업 시 트레이 뒤 끝 ~ 왼쪽 벽 간격
+
+# 두산 로봇팔: 왼쪽 벽 바깥, 픽업존 가운데 맞은편 (모양만, 경기장 밖)
+doosan_arm: {base: [-180, 900], radius: 80}
