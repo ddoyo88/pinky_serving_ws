@@ -93,7 +93,10 @@ SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
 
 ## 6. Troubleshooting & Key Issues
 
-- 노드가 `failed to create domain`으로 죽음 → `CYCLONEDDS_URI`의 네트워크 인터페이스(와이파이)가 꺼져 있음. 와이파이를 켜거나, 시뮬만 할 때는 `lo` 인터페이스용 Cyclone 설정을 쓴다.
+- 노드가 `wlp0s20f3: does not match an available interface` / `failed to create domain`으로 죽음
+  → `~/cyclonedds.xml`이 없는 네트워크 장치 이름을 가리킴 (와이파이 이름이 `wlo1`로 바뀜).
+  `~/cyclonedds.xml`을 `<NetworkInterface autodetermine="true"/>`로 고쳐 해결 (원본: `~/cyclonedds.xml.bak-20261216`).
+  와이파이 없이 시뮬만 할 때는 터미널마다 `source scripts/sim_env.sh` (루프백 전용, 실물 로봇과는 통신 안 됨).
 - 서빙 정지 방향 오차가 12–16° → Nav2 기본 `yaw_goal_tolerance` 0.25 rad(14°) 때문. 아직 조정 안 함 ([docs/vnv.md](docs/vnv.md)).
 
 ---

@@ -1,0 +1,6 @@
+<!-- Simulation only: loopback, no Wi-Fi needed. Robots on the network are NOT reachable with this. -->
+<CycloneDDS><Domain id="any">
+  <General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General>
+  <Discovery><Peers><Peer Address="127.0.0.1"/></Peers>
+    <ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>100</MaxAutoParticipantIndex></Discovery>
+</Domain></CycloneDDS>
