@@ -263,6 +263,20 @@ function drawMap(s) {
     const wn = /^waiting_(\d+)$/.exec(z.name);
     ctx.fillText(z.name === 'pickup' ? '픽업 (1대씩)' : wn ? '대기 ' + wn[1] : z.name, v.X(x0) + 4, v.Y(y1) + 13);
   });
+  // give-way pockets (교통 정리): grey dashed, filled in the colour of the robot using one
+  const ep = s.fleet.traffic && s.fleet.traffic.episode;
+  Object.entries(MAP.yield || {}).forEach(([n, y]) => {
+    const [x0, y0, x1, y1] = y.rect;
+    const user = ep && ep.spot === n ? s.robots.find((r) => r.id === ep.yield) : null;
+    const col = user ? user.color : '#8592a6';
+    ctx.fillStyle = col + (user ? '40' : '1a'); ctx.strokeStyle = col + 'cc'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    ctx.setLineDash([]);
+    ctx.save(); ctx.fillStyle = col; ctx.font = '600 10px system-ui';
+    ctx.translate(v.X(x1) + 3, v.Y((y0 + y1) / 2)); ctx.rotate(Math.PI / 2); ctx.textAlign = 'center';
+    ctx.fillText('양보 ' + y.table, 0, 0); ctx.restore();
+  });
   ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
@@ -368,6 +382,12 @@ function renderMonitor(s) {
     return `<div class="item" style="--c:${r.color}"><b>${esc(r.name)}</b>
       <span class="navst ${r.alive ? n.state : 'aborted'}">${r.alive ? NAV_LABEL[n.state] || n.state : '연결 안 됨'}</span>${extra}</div>`;
   });
+  const tr = s.fleet.traffic;
+  if (tr && tr.available) {
+    const last = tr.events.length ? tr.events[tr.events.length - 1] : null;
+    items.push(`<div class="item traffic ${tr.episode ? 'warn' : ''}"><label><input type="checkbox" id="traffic-on" ${tr.enabled ? 'checked' : ''}> 교통 정리</label>
+      ${tr.episode ? `<b>양보 중</b> · ${esc(robotName(tr.episode.yield))} → ${tr.episode.spot ? esc(tr.episode.spot.replace('yield_', '')) + ' 옆' : '제자리'}` : last ? `<span class="muted small">${esc(last.t)} ${esc(last.text)}</span>` : ''}</div>`);
+  }
   const d = s.fleet.min_distance;
   if (d !== null && d !== undefined) {
     const cls = d < NEAR_BAD ? 'bad' : d < NEAR_WARN ? 'warn' : '';
@@ -408,7 +428,13 @@ function renderMonitor(s) {
       <dt>배터리</dt><dd>${r.battery !== null ? fmt(r.battery, 2) + ' V' : '—'}</dd>
       <dt>최근접 장애물</dt><dd>${r.scan && r.scan.min !== null ? fmt(r.scan.min, 2) + ' m' : '—'}</dd>`;
     const tour = r.procs.serve_tour;
-    q('task').textContent = tour && tour.state === 'running' ? '서빙 투어: ' + (tour.last || '') : tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}` : '진행 중인 작업 없음';
+    const t = r.traffic;
+    const tt = !t ? '' : t.role === 'yield'
+      ? (t.mode === 'pocket' ? `양보: ${t.table} 옆 모서리 — ${{ to_pocket: '들어가는 중', parked: `${t.with} 지나가길 기다림`, backing: '후진해 나오는 중' }[t.phase] || t.phase}`
+                             : `양보: 제자리에서 ${t.with} 지나가길 기다림`)
+      : t.role === 'pause' ? `잠시 멈춤: ${t.with}이(가) 양보 자리로 들어가는 중` : `${t.with}이(가) 비켜 줌 — 지나가는 중`;
+    q('task').innerHTML = (tt ? `<div class="traffic-note">${esc(tt)}</div>` : '')
+      + esc(tour && tour.state === 'running' ? '서빙 투어: ' + (tour.last || '') : tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}` : '진행 중인 작업 없음');
     q('nocam').hidden = r.topics.camera.age !== null && r.topics.camera.age < 1.5;
   });
 }
@@ -445,7 +471,7 @@ function renderLaunch(s) {
           ? `<div class="po">${noSsh ? 'ssh 미설정 — 로봇에서 직접:' : 'ssh ' + esc(cmds.ssh) + ' 에서:'} <code>${esc(cmds.bringup)}</code></div>` : '';
         const sel = lnLog && lnLog.robot === r.id && lnLog.item === c.id;
         return `<div class="proc ${sel ? 'sel' : ''}">
-          <div class="pn">${esc(c.name)} ${state ? `<span class="st ${state}">${ST_LABEL[state] || state}${state === 'failed' || (state === 'stopped' && p.code !== null) ? ' · ' + p.code : ''}</span>` : '<span class="st">꺼짐</span>'}
+          <div class="pn">${esc(c.name)}${c.shared ? ' <span class="tag">두 로봇 공용</span>' : ''} ${state ? `<span class="st ${state}">${ST_LABEL[state] || state}${state === 'failed' || (state === 'stopped' && p.code !== null) ? ' · ' + p.code : ''}</span>` : '<span class="st">꺼짐</span>'}
             <span class="muted small" data-up="${r.id}|${c.id}"></span></div>
           <div class="pb">
             ${live ? `<button data-ln-stop="${r.id}|${c.id}">정지</button>`
@@ -484,7 +510,7 @@ function lnStart(rid, item, btn) {
   const c = S.catalog.find((x) => x.id === item);
   const options = {};
   c.options.forEach((o) => { options[o.key] = optVal(rid, item, o); });
-  return act(btn, () => api('/api/proc/start', { robot: rid, item, options }), `${robotName(rid)} ${c.name} 시작`)
+  return act(btn, () => api('/api/proc/start', { robot: rid, item, options }), c.shared ? `${c.name} 시작 (두 로봇 공용)` : `${robotName(rid)} ${c.name} 시작`)
     .then((r) => { if (r) openLog(rid, item); return r; });
 }
 $('ln-robots').addEventListener('click', (e) => {
@@ -494,7 +520,7 @@ $('ln-robots').addEventListener('click', (e) => {
   if (b.dataset.lnLog) { const [rid, item] = b.dataset.lnLog.split('|'); openLog(rid, item); }
   if (b.dataset.lnStoprobot) act(b, () => api('/api/proc/stop_all', { robot: b.dataset.lnStoprobot }), (n) => `${robotName(b.dataset.lnStoprobot)}: ${n}개 정지`);
 });
-$('ln-sim-all').onclick = async (e) => { for (const r of S.robots) await lnStart(r.id, 'sim', e.target); };
+$('ln-sim-all').onclick = (e) => lnStart(S.robots[0].id, 'sim', e.target);   // one world holds every robot
 $('ln-nav-all').onclick = async (e) => { for (const r of S.robots) await lnStart(r.id, 'nav2', e.target); };
 $('ln-stop-all').onclick = (e) => { if (confirmInline(e.target, '한 번 더 누르면 모두 정지')) act(e.target, () => api('/api/proc/stop_all', {}), (n) => `${n}개 프로세스 정지`); };
 function openLog(rid, item) {
@@ -867,3 +893,8 @@ SEL = r0 || null;
 show(TITLES[p0] ? p0 : 'calib', t0 && t0 !== '-' ? t0 : undefined);
 connect();
 window.addEventListener('resize', () => { if (S && currentPage() === 'monitor') drawMap(S); });
+
+$('mon-strip').addEventListener('change', (e) => {
+  if (e.target.id !== 'traffic-on') return;
+  act(e.target, () => api('/api/traffic', { enabled: e.target.checked }), (on) => (on ? '교통 정리 켬' : '교통 정리 끔'));
+});

@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'generate = pinky_serving_sim.generate:main',
             'serve_tour = pinky_serving_sim.serve_tour:main',
+            'multi_sim = pinky_serving_sim.multi_sim:main',
         ],
     },
 )

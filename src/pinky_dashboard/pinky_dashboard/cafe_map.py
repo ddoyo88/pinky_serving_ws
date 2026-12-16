@@ -30,7 +30,8 @@ def load(share=None):
     zones = [{'name': n, 'rect': [v / 1000 for v in z['rect']],
               'color': '#%02x%02x%02x' % tuple(int(c * 255) for c in z['color'])}
              for n, z in layout.get('zones', {}).items()]
-    poses = yaml.safe_load((share / 'config' / 'poses.yaml').read_text())['poses']
+    pose_file = yaml.safe_load((share / 'config' / 'poses.yaml').read_text())
+    poses = pose_file['poses']
 
     params = yaml.safe_load((share / 'params' / 'cafe_nav2_params.yaml').read_text())
     fp = params['local_costmap']['local_costmap']['ros__parameters'].get('footprint')
@@ -45,6 +46,8 @@ def load(share=None):
             'field': [v / 1000 for v in layout['field']['size']],
             'tables': tables, 'zones': zones,
             'poses': {n: {'x': p['x'], 'y': p['y'], 'yaw': p['yaw']} for n, p in poses.items()},
+            'yield': pose_file.get('yield', {}),        # give-way pockets (traffic)
+            'lanes': pose_file.get('lanes', {}),        # one-robot sections (traffic)
             'footprint': footprint,
             'source': os.fspath(share / 'maps' / 'cafe.yaml'),
         },

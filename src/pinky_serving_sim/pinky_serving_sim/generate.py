@@ -89,8 +89,15 @@ def write_poses(lay, path):
             f'# turning diameter with tray: {turn_diameter(lay.raw) * 1000:.0f} mm\n')
     data = {'poses': poses}
     if lay.routes:
-        text += '# routes: after a serving stop, go to these poses one by one (corner of this aisle, corner of the other aisle, its west end)\n'
+        text += '# routes: after a serving stop, go to these poses one by one (straight ahead past the chairs, corner of this aisle, corner of the other aisle, its west end)\n'
         data['routes'] = lay.routes
+    if lay.yield_spots:
+        text += ('# yield: pockets where one robot gives way (pinky_dashboard traffic). Drive in from `entry` (the loop corner),\n'
+                 '#   back out `back` m to it; margin = costmap clearance left on each side (corner turning circle / wall)\n')
+        data['yield'] = lay.yield_spots
+    if lay.lanes:
+        text += '# lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass\n'
+        data['lanes'] = lay.lanes
     path.write_text(text + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
 
@@ -117,7 +124,9 @@ def draw_preview(lay, path):
         ax.text(x, y, name, ha='center', va='center', fontsize=12, weight='bold')
     fp = footprint(lay.raw)
     for name, (x, y, yaw) in lay.poses.items():
-        if name.startswith('loop_'):
+        if name.startswith('yield_'):
+            ax.text(x, y, 'yield', ha='center', va='center', fontsize=7, color='#555', rotation=90)
+        if name.startswith(('loop_', 'clear_')):
             ax.plot(x, y, 'o', color='#2a7', ms=4)
             continue
         c, s = math.cos(yaw), math.sin(yaw)

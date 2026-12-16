@@ -282,3 +282,7 @@ nav a.active { box-shadow: inset 3px 0 0 var(--robot); }
 .mon-robot .cmds { margin: 0 0 10px; flex-wrap: wrap; }
 .mon-robot .cmds button { padding: 6px 12px; }
 .mon-robot .cmds small { font-size: 10px; }
+
+/* 교통 정리 */
+.mon-strip .item.traffic label { display: inline-flex; gap: 4px; align-items: center; margin-right: 6px; cursor: pointer; }
+.traffic-note { color: #ffcf5a; font-weight: 600; margin-bottom: 4px; }

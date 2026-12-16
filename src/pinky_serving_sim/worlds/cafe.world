@@ -132,6 +132,12 @@
     <model name="zone_waiting_2"><static>true</static><pose>0.1850 1.3500 0.0005 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.3300 0.3000 0.0010</size></box></geometry><material><diffuse>0.95 0.75 0.10 0.60</diffuse><ambient>0.95 0.75 0.10 0.60</ambient></material></visual></link>
     </model>
+    <model name="zone_yield_T2"><static>true</static><pose>2.0813 1.6297 0.0003 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.1540 0.2420 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>
+    </model>
+    <model name="zone_yield_T4"><static>true</static><pose>2.0813 0.1703 0.0003 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.1540 0.2420 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>
+    </model>
     <model name="zone_turn_lo"><static>true</static><pose>2.0813 0.5550 0.0003 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><cylinder><radius>0.2143</radius><length>0.0006</length></cylinder></geometry><material><diffuse>0.60 0.60 0.60 0.35</diffuse><ambient>0.60 0.60 0.60 0.35</ambient></material></visual></link>
     </model>

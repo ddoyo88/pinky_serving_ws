@@ -23,8 +23,9 @@ STOP_STEPS = ((signal.SIGINT, 10.0), (signal.SIGTERM, 4.0), (signal.SIGKILL, 2.0
 # --------------------------------------------------------------------------- catalog
 # kind: 'service' keeps running, 'task' runs to the end (exit 0 = success)
 CATALOG = [
-    {'id': 'sim', 'name': '시뮬레이션', 'kind': 'service',
-     'desc': 'MuJoCo 카페 + 로봇 (odom · scan · camera · ground_truth). 실물 bringup과 같이 못 켬.',
+    {'id': 'sim', 'name': '시뮬레이션', 'kind': 'service', 'shared': True,
+     'desc': 'MuJoCo 카페 하나에 두 로봇 모두 (서빙 1 · 서빙 2가 같이 켜지고 같이 꺼짐). 서로 라이다에 보이고 부딪힘. '
+             '로봇마다 자기 domain으로 odom · scan · camera · ground_truth. 실물 bringup과 같이 못 켬.',
      'options': [{'key': 'viewer', 'label': 'MuJoCo 창', 'type': 'bool', 'default': True},
                  {'key': 'camera', 'label': '카메라', 'type': 'bool', 'default': True}]},
     {'id': 'bringup', 'name': '실물 bringup', 'kind': 'service',
@@ -41,6 +42,11 @@ CATALOG = [
                   'placeholder': 'pickup serve_T1 waiting_1'}]},
 ]
 ITEMS = {c['id']: c for c in CATALOG}
+FLEET = 'fleet'          # owner of shared processes (one sim for every robot)
+
+
+def key(robot_id, item):
+    return (FLEET, item) if ITEMS.get(item, {}).get('shared') else (robot_id, item)
 
 
 class Proc:
@@ -137,10 +143,9 @@ class ProcessManager:
         env = dict(os.environ, ROS_DOMAIN_ID=str(robot['domain_id']), PYTHONUNBUFFERED='1',
                    RCUTILS_COLORIZED_OUTPUT='0')
         opt = {o['key']: options.get(o['key'], o['default']) for o in ITEMS[item]['options']}
-        if item == 'sim':
-            env['PINKY_MODEL_DIR'] = os.path.join(os.path.expanduser('~/.cache/pinky_mujoco'), robot['id'])
-            cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_sim.launch.py', f'spawn:={pose}',
-                   'nav:=false', 'rviz:=false', f'viewer:={str(bool(opt["viewer"])).lower()}',
+        if item == 'sim':                 # one world, every robot; the bridge picks each robot's domain
+            cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_sim_two.launch.py', f'robots:={self.fleet.robots_file}',
+                   'nav:=false', f'viewer:={str(bool(opt["viewer"])).lower()}',
                    f'camera:={str(bool(opt["camera"])).lower()}']
         elif item == 'bringup':
             if not robot.get('ssh'):
@@ -181,12 +186,14 @@ class ProcessManager:
         name = node.robot['name']
         if self.running(robot_id, item):
             raise RuntimeError(f'{name} {ITEMS[item]["name"]}: 이미 실행 중입니다')
-        if item == 'sim':
-            if self.running(robot_id, 'bringup'):
-                raise RuntimeError(f'{name}: 실물 bringup이 켜져 있어 시뮬을 켤 수 없습니다 (같은 domain)')
-            if node.topic_alive('odom'):
-                raise RuntimeError(f'{name}: 이미 odom이 들어옵니다 (domain {node.robot["domain_id"]}에 다른 시뮬이나 '
-                                   '실물 로봇이 있음). 그것을 먼저 끄세요')
+        if item == 'sim':                 # the shared world needs every robot's domain free
+            for other in self.fleet.nodes.values():
+                oname = other.robot['name']
+                if self.running(other.robot['id'], 'bringup'):
+                    raise RuntimeError(f'{oname}: 실물 bringup이 켜져 있어 시뮬을 켤 수 없습니다 (시뮬은 두 로봇 공용)')
+                if other.topic_alive('odom'):
+                    raise RuntimeError(f'{oname}: 이미 odom이 들어옵니다 (domain {other.robot["domain_id"]}에 다른 시뮬이나 '
+                                       '실물 로봇이 있음). 그것을 먼저 끄세요')
         if item == 'bringup' and self.running(robot_id, 'sim'):
             raise RuntimeError(f'{name}: 시뮬이 켜져 있어 실물 bringup을 켤 수 없습니다 (같은 domain)')
         if item == 'serve_tour' and not self.running(robot_id, 'nav2'):
@@ -194,7 +201,7 @@ class ProcessManager:
 
     # ------------------------------------------------------------------ actions
     def running(self, robot_id, item):
-        p = self.procs.get((robot_id, item))
+        p = self.procs.get(key(robot_id, item))
         return bool(p and p.alive())
 
     def start(self, robot_id, item, options=None):
@@ -203,21 +210,27 @@ class ProcessManager:
         with self.lock:
             self.check(robot_id, item)
             cmd, env = self.build(robot_id, item, options or {})
-            log_path = os.path.join(self.ws, 'log', 'dashboard', f'{robot_id}_{item}.log')
-            proc = Proc(robot_id, item, cmd, env, log_path)
-            self.procs[(robot_id, item)] = proc
-        node = self.fleet.get(robot_id)
-        node.note(f'실행: {ITEMS[item]["name"]} (pid {proc.pid}) — {shlex.join(cmd)}')
+            owner = key(robot_id, item)[0]
+            log_path = os.path.join(self.ws, 'log', 'dashboard', f'{owner}_{item}.log')
+            proc = Proc(owner, item, cmd, env, log_path)
+            self.procs[(owner, item)] = proc
+        for node in self.affected(robot_id, item):
+            node.note(f'실행: {ITEMS[item]["name"]} (pid {proc.pid}) — {shlex.join(cmd)}')
         return proc.status()
 
+    def affected(self, robot_id, item):
+        return list(self.fleet.nodes.values()) if key(robot_id, item)[0] == FLEET else [self.fleet.get(robot_id)]
+
     def stop(self, robot_id, item):
-        p = self.procs.get((robot_id, item))
+        p = self.procs.get(key(robot_id, item))
         if not p or not p.alive():
             raise RuntimeError(f'{ITEMS.get(item, {}).get("name", item)}: 실행 중이 아닙니다')
         p.stop()
-        self.fleet.get(robot_id).note(f'정지: {ITEMS[item]["name"]} (pid {p.pid})')
+        for node in self.affected(robot_id, item):
+            node.note(f'정지: {ITEMS[item]["name"]} (pid {p.pid})')
 
     def stop_all(self, robot_id=None, wait=False):
+        # one robot: its own processes only (the shared sim keeps running for the other robot)
         procs = [p for (rid, _), p in self.procs.items() if p.alive() and (robot_id is None or rid == robot_id)]
         for p in procs:
             p.stop()
@@ -228,7 +241,7 @@ class ProcessManager:
         return len(procs)
 
     def log(self, robot_id, item, after=0):
-        p = self.procs.get((robot_id, item))
+        p = self.procs.get(key(robot_id, item))
         if not p:
             return {'lines': [], 'seq': 0, 'status': None}
         seq, lines = p.seq, list(p.lines)
@@ -242,7 +255,7 @@ class ProcessManager:
         node = self.fleet.get(robot_id)
         out = {}
         for c in CATALOG:
-            p = self.procs.get((robot_id, c['id']))
+            p = self.procs.get(key(robot_id, c['id']))
             st = p.status() if p else None
             if st is None or st['state'] not in ('running', 'stopping'):
                 # started elsewhere (another terminal / the robot itself)?

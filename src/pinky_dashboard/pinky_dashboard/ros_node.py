@@ -10,6 +10,7 @@ thread. self.lock guards shared state.
 """
 import collections
 import glob
+import json
 import math
 import os
 import threading
@@ -20,15 +21,17 @@ import numpy as np
 import tf2_ros
 import yaml
 from action_msgs.msg import GoalStatus, GoalStatusArray
+from action_msgs.srv import CancelGoal
+from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import BackUp, NavigateToPose
 from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image, Imu, LaserScan
-from std_msgs.msg import Float32
+from std_msgs.msg import Float32, String
 
 from . import calib_camera as cam
 from . import calib_imu
@@ -162,7 +165,7 @@ class RobotNode(Node):
         self.start_pose = None          # (x, y, yaw) from poses.yaml, set by the fleet
         self.map_from_odom = None       # AMCL correction (map -> odom)
         self.amcl = None
-        self.plan = []
+        self.nav_plan = []              # Nav2 global plan, map frame (self.plan is the calibration motion)
         self.trail = collections.deque(maxlen=600)
         self.nav = {'state': 'idle', 'since': time.time(), 'distance': None, 'eta': None,
                     'recoveries': 0, 'nav_time': None, 'goal': None, 'target': None, 'target_label': None}
@@ -179,6 +182,18 @@ class RobotNode(Node):
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.goal_handle = None
         self.nav_target = None          # name of the place the dashboard sent this robot to
+        # traffic (pinky_dashboard.traffic): hold = '' (go) / 'wait' / 'yield:<pocket>'. serve_tour listens and
+        # pauses its tour while held; latched so a tour started later still sees it.
+        self.hold = ''
+        self.hold_pub = self.create_publisher(String, 'traffic/hold', QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.hold_pub.publish(String(data=''))
+        self.traffic = None             # this robot's part in a give-way episode (set by the traffic manager)
+        self.route = []                 # serve_tour: current goal + every later stop (traffic/route, latched)
+        self.create_subscription(String, 'traffic/route', self.on_route, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.cancel_client = self.create_client(CancelGoal, 'navigate_to_pose/_action/cancel_goal')
+        self.backup_client = ActionClient(self, BackUp, 'backup')
         self.tf_buffer = tf2_ros.Buffer()
         try:        # only the static lidar mount is needed
             self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self, static_only=True)
@@ -288,7 +303,7 @@ class RobotNode(Node):
             step = len(pts) / 200
             pts = [pts[int(i * step)] for i in range(200)] + [pts[-1]]
         with self.lock:
-            self.plan = [(round(x, 3), round(y, 3)) for x, y in pts]
+            self.nav_plan = [(round(x, 3), round(y, 3)) for x, y in pts]
             if msg.poses:
                 g = msg.poses[-1].pose
                 self.nav['goal'] = (g.position.x, g.position.y, yaw_of(g.orientation))
@@ -355,6 +370,69 @@ class RobotNode(Node):
             raise RuntimeError(f'{self.robot["name"]}: 진행 중인 이동이 없습니다')
         handle.cancel_goal_async()
         self.note('명령: 이동 취소')
+
+    def set_hold(self, value):
+        self.hold = value
+        self.hold_pub.publish(String(data=value))
+
+    def cancel_all_goals(self, timeout=2.0):
+        """Cancel every navigate_to_pose goal, whoever sent it (serve_tour, RViz, us)."""
+        if not self.cancel_client.wait_for_service(timeout_sec=timeout):
+            return False
+        future = self.cancel_client.call_async(CancelGoal.Request())   # zero id + zero stamp = all goals
+        end = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        return future.done()
+
+    def back_up(self, distance, speed=0.06, timeout=3.0):
+        """Nav2 BackUp behavior (straight back, collision-checked). Returns the result future or None."""
+        if not self.backup_client.wait_for_server(timeout_sec=timeout):
+            return None
+        goal = BackUp.Goal()
+        goal.target.x = float(distance)
+        goal.speed = float(speed)
+        goal.time_allowance = Duration(sec=int(distance / speed * 2.5) + 5)
+        future = self.backup_client.send_goal_async(goal)
+        end = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        if not future.done() or not future.result().accepted:
+            return None
+        return future.result().get_result_async()
+
+    def on_route(self, msg):
+        try:
+            self.route = [tuple(p) for p in json.loads(msg.data or '[]')]
+        except ValueError:
+            self.route = []
+
+    def remaining_plan(self, pose, ahead=None, route=False):
+        """Where the robot will drive, from its own position: the Nav2 plan from the point nearest the
+        robot onward, then (route=True) straight lines through serve_tour's later stops. Optionally only
+        the first `ahead` metres."""
+        if pose is None:
+            return []
+        plan = self.nav_plan if self.nav['state'] == 'navigating' else []
+        pts = []
+        if plan:
+            i = min(range(len(plan)), key=lambda k: (plan[k][0] - pose[0]) ** 2 + (plan[k][1] - pose[1]) ** 2)
+            pts = list(plan[i:])
+        if route and self.route:
+            later = self.route[1:] if plan else self.route      # route[0] is the goal the plan ends at
+            for goal in later:
+                start = pts[-1] if pts else (pose[0], pose[1])
+                n = max(1, int(math.hypot(goal[0] - start[0], goal[1] - start[1]) / 0.05))
+                pts += [(start[0] + (goal[0] - start[0]) * k / n, start[1] + (goal[1] - start[1]) * k / n)
+                        for k in range(1, n + 1)]
+        out, length, last = [(pose[0], pose[1])], 0.0, (pose[0], pose[1])
+        for pt in pts:
+            length += math.hypot(pt[0] - last[0], pt[1] - last[1])
+            out.append(pt)
+            last = pt
+            if ahead is not None and length >= ahead:
+                break
+        return out if len(out) > 1 else []
 
     def heading_to(self, name):
         """True while this robot is on its way to (or parked at) the named place by a dashboard command."""
@@ -847,7 +925,7 @@ class RobotNode(Node):
             out['loc_error'] = {'pos': math.hypot(mp[0] - self.gt[0], mp[1] - self.gt[1]),
                                 'yaw': abs(odo.wrap(mp[2] - self.gt[2]))}
         if full:
-            out['plan'] = self.plan
+            out['plan'] = self.nav_plan
             out['trail'] = list(self.trail)
             out['scan_pts'] = self.scan_points(mp)
         return out
@@ -866,6 +944,7 @@ class RobotNode(Node):
                 'id': self.robot['id'], 'name': self.robot['name'], 'color': self.robot.get('color'),
                 'domain_id': self.robot['domain_id'], 'namespace': self.get_namespace(),
                 'waiting': self.robot.get('waiting'),
+                'traffic': self.traffic and {k: v for k, v in self.traffic.items() if not k.startswith('_')},
                 'alive': alive,
                 'busy': bool(self.trial and self.trial['state'] in ('running', 'settling')),
                 'time': time.time(),

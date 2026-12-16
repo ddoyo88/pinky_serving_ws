@@ -29,6 +29,7 @@ from rclpy.signals import SignalHandlerOptions
 from . import cafe_map
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
+from .traffic import Traffic
 
 FLEET = None
 WEB_DIR = None
@@ -37,11 +38,12 @@ WEB_DIR = None
 class Fleet:
     """One RobotNode per robot, each in its own Context (domain) with its own executor."""
 
-    def __init__(self, robots, data_dir, ros_args, ws_dir):
+    def __init__(self, robots, data_dir, ros_args, ws_dir, robots_file=None):
         ids = [r['id'] for r in robots]
         if len(set(ids)) != len(ids):
             raise ValueError(f'robot id가 겹칩니다: {ids}')
         self.order = ids
+        self.robots_file = str(robots_file or pathlib.Path(ws_dir) / 'config' / 'robots.yaml')
         self.nodes, self.contexts, self.executors = {}, [], []
         for robot in robots:
             robot.setdefault('domain_id', int(os.environ.get('ROS_DOMAIN_ID', 0)))
@@ -62,6 +64,7 @@ class Fleet:
         except Exception as error:      # the page still works without the map
             self.map = None
             print(f'[pinky_dashboard] 카페 지도 없음: {error}')
+        self.traffic = Traffic(self)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'waiting_1'))
@@ -89,7 +92,9 @@ class Fleet:
                     snap['odometry']['active']['path'] = snap['odometry']['active']['gt_path'] = []
             snap['procs'] = self.procs.snapshot(rid)
             robots.append(snap)
-        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': self.fleet_state(robots)}
+        fleet = self.fleet_state(robots)
+        fleet['traffic'] = self.traffic.state()
+        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet}
 
     @staticmethod
     def fleet_state(robots):
@@ -129,6 +134,8 @@ class Fleet:
             raise RuntimeError(f'{name}: 캘리브레이션 시험 중입니다')
         if self.procs.running(robot_id, 'serve_tour'):
             raise RuntimeError(f'{name}: 서빙 투어가 Nav2를 쓰는 중입니다 (실행 탭에서 정지)')
+        if self.traffic.busy(node):
+            raise RuntimeError(f'{name}: 교통 정리(양보) 중입니다 — 끝나면 다시 보내세요')
         if target == 'pickup':
             rect = self.zone('pickup')
             for other in self.nodes.values():
@@ -310,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
             if url.path == '/api/proc/stop_all':
                 return self.send(200, {'ok': True, 'result': FLEET.procs.stop_all(b.get('robot'))})
+            if url.path == '/api/traffic':    # {enabled: bool}
+                return self.send(200, {'ok': True, 'result': FLEET.traffic.set_enabled(b.get('enabled'))})
             route = ROUTES.get(url.path)
             if route is None:
                 return self.send(404, {'error': f'unknown {url.path}'})
@@ -369,7 +378,7 @@ def main(args=None):
     opts, ros_args = parser.parse_known_args(args)
     WEB_DIR = pathlib.Path(opts.web_dir)
 
-    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1])
+    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], opts.robots)
     server = ThreadingHTTPServer((opts.host, opts.port), Handler)
     server.daemon_threads = True
 
