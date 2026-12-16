@@ -4,7 +4,7 @@
 
 ## 1. 한 줄 요약 & 시연
 
-![MuJoCo 카페 장면: 테이블 6 (3줄 × 2열) · 의자 12 · 픽업존(파랑) · 대기 위치(노랑) · 서빙 정지 위치(분홍) · 오른쪽 끝 회전 지점(회색 원) · T6 서빙 위치의 핑키+트레이](docs/assets/cafe_mujoco.png)
+![MuJoCo 카페 장면: 테이블 6 (3줄 × 2열) · 의자 12 · 픽업존(파랑) · 대기 1·2(노랑) · 서빙 정지 위치(분홍) · 오른쪽 끝 회전 지점(회색 원) · T6 서빙 위치의 핑키+트레이](docs/assets/cafe_mujoco.png)
 
 Pinky Pro **2대(서빙 1 · 서빙 2)**가 트레이에 음료를 싣고 카페 테이블 6곳에 서빙하는 프로젝트. 지금 단계는 **실물 카페를 만들기 전에 도면 그대로 시뮬레이션 환경을 만들고 Nav2로 갈 수 있는지 확인**한 것까지입니다.
 
@@ -35,14 +35,14 @@ config/robots.yaml (서빙 1 = ROS_DOMAIN_ID 11, 서빙 2 = 12)
 | 경기장 | 2400 × 1800 mm, 벽 높이 200 | 축구 경기장 그대로 사용 |
 | 테이블 | 220³ 막힌 박스 × 6 (3줄 × 2열, 열 x 850 · 1650), 위·아래 줄은 벽에서 100 | 통로 2개, 각 (1800 − 3×220 − 2×100) / 2 = **470** |
 | 의자 | 좌석 120×120×140 + 등받이 22×120×230 × 12, 테이블 옆 20 | 라이다 125 mm 위로 막힌 면 |
-| 픽업존 / 대기 위치 | 350×400 (왼쪽 벽 가운데) / 330×300 (그 아래) | 바닥 표시만, 라이다에 안 보임 |
+| 픽업존 / 대기 1 · 대기 2 | 350×400 (왼쪽 벽 가운데, y 700–1100) / 330×300 × 2 — 대기 1(서빙 1)은 픽업존 아래 y 300–600, 대기 2(서빙 2)는 위 y 1200–1500, 픽업존 중심 y 900 대칭 | 바닥 표시만, 라이다에 안 보임. 픽업존은 한 번에 1대 |
 | 서빙 정지 | 트레이 중심 = 테이블 x, 트레이 옆 끝 ~ 테이블 면 60 mm. 가운데 줄(T5·T6)은 아래 통로에서 | 도면 "60" |
 | 순환 동선 | 가운데 줄 오른쪽 의자 ~ 오른쪽 벽 세로 통로, 꺾는 점 x 2081 = 벽 쪽 회전 여유와 의자 쪽 통과 여유의 가운데 (각 74 mm, 패딩 제외) | 통로 안에서는 직진만 |
 | 핑키 몸체 | 앞 42 · 뒤 −76 · 폭 154 mm (base_footprint 기준) | pinky_description 메시에서 잰 값 |
 | 트레이 | 120×155 mm, 몸체 뒤 4 mm, 윗면 높이 120, 테두리 10 → 회전 지름 약 430 mm | 임시 크기. URDF에 붙여 MuJoCo·RViz에 보임, Nav2 footprint는 `generate`가 맞춤 |
 
 **좌표계:** 맵 원점 = 경기장 안쪽 왼쪽 아래 모서리, x 오른쪽 · y 위쪽 (REP 103). 도면 mm ÷ 1000 = 맵 좌표(m).
-로봇은 대기 위치에서 +x를 보고 시작하고, AMCL 초기 위치도 같은 곳 (`params/cafe_nav2_params.yaml`).
+로봇은 자기 대기 구역(서빙 1 = `waiting_1`, 서빙 2 = `waiting_2`, `config/robots.yaml`의 `waiting`)에서 +x를 보고 시작하고, AMCL 초기 위치도 같은 곳 (`params/cafe_nav2_params.yaml` 기본값은 `waiting_1`, 대시보드 Nav2는 로봇마다 `start_pose`로 바꿈).
 TF: `map → odom → base_footprint → base_link → …` (pinky_description 그대로).
 
 **서빙 동선 (순환):** 테이블까지는 Nav2 최단 경로로 가고(항상 +x로 통로에 들어감), 서빙 뒤에는 회전·후진 없이 그대로 앞으로 가서 오른쪽 끝 세로 통로로 꺾은 뒤 **반대쪽 통로로 나옵니다** (`poses.yaml`의 `routes`, 모서리마다 목표를 하나씩 보내 정해진 곳에서만 돔). 470 mm 통로는 회전 지름 430 mm에 여유가 20 mm뿐이라 통로 안에서 돌지 않게 한 것이고, 후진하지 않으니 트레이에 가려지는 뒤쪽을 볼 필요도 없습니다.
@@ -78,9 +78,10 @@ source install/setup.bash
 ### 5-1. Simulation
 ```bash
 ros2 launch pinky_serving_sim cafe_sim.launch.py               # MuJoCo 창 + Nav2 + RViz
-ros2 run pinky_serving_sim serve_tour                          # 테이블마다 픽업 → Tn → 순환 출구, 마지막 대기. 정지 오차 표
-ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting # 원하는 곳만 (서빙 뒤 순환 출구는 자동)
+ros2 run pinky_serving_sim serve_tour                          # 테이블마다 픽업 → Tn → 순환 출구, 마지막 대기 1. 정지 오차 표
+ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting_1 # 원하는 곳만 (서빙 뒤 순환 출구는 자동)
 ros2 run pinky_serving_sim serve_tour --no-loop ...            # 순환 출구 없이
+ros2 run pinky_serving_sim serve_tour --home waiting_2         # 서빙 2: 마지막에 대기 2로
 ```
 
 | launch 옵션 | 기본값 | 설명 |
@@ -88,7 +89,7 @@ ros2 run pinky_serving_sim serve_tour --no-loop ...            # 순환 출구 �
 | `nav` | `true` | Nav2 (AMCL + map_server, `maps/cafe.yaml`) |
 | `rviz` / `viewer` / `camera` | `true` | RViz / MuJoCo 창 / 전방 카메라 |
 | `tray` | `true` | 몸체 뒤 서빙 트레이 (`pinky_serving_sim/tray.py`, pinky_pro는 안 고침) |
-| `spawn` | `waiting` | 시작 위치 (`config/poses.yaml` 이름, 항상 +x를 봄) |
+| `spawn` | `waiting_1` | 시작 위치 (`config/poses.yaml` 이름, 항상 +x를 봄) |
 | `use_gpu` | `false` | 하드웨어 OpenGL |
 
 배치를 바꿀 때:
@@ -115,7 +116,7 @@ ros2 run pinky_dashboard dashboard                     # 브라우저로 http://
 
 | 탭 | 하는 일 | 결과 |
 |---|---|---|
-| 관제 (2대 한 화면) | 카페 지도(Nav2 지도 + 테이블 · 픽업/대기 구역 · 정지 위치 이름)에 두 로봇의 몸체+트레이 모양 · 방향 · 궤적 · Nav2 경로/목표 · 라이다 점, 시뮬이면 실제 위치를 점선으로 겹쳐 추정 오차 표시. 위치 기준은 AMCL(odom 보정) → 시뮬 실제 위치 → 시작 위치+odom. 로봇별 Nav2 상태(대기 · 이동 중 · 도착 · 실패), 남은 거리 · 예상 시간 · 복구 횟수, 속도/명령, 배터리, 진행 중 작업, 카메라. **두 로봇 거리** 0.6 m 미만 주의 · 0.45 m 미만 경고 | 화면만 (저장 없음) |
+| 관제 (2대 한 화면) | 카페 지도(Nav2 지도 + 테이블 · 픽업/대기 구역 · 정지 위치 이름)에 두 로봇의 몸체+트레이 모양 · 방향 · 궤적 · Nav2 경로/목표 · 라이다 점, 시뮬이면 실제 위치를 점선으로 겹쳐 추정 오차 표시. 위치 기준은 AMCL(odom 보정) → 시뮬 실제 위치 → 시작 위치+odom. 로봇별 Nav2 상태(대기 · 이동 중 · 도착 · 실패), 남은 거리 · 예상 시간 · 복구 횟수, 속도/명령, 배터리, 진행 중 작업, 카메라. **두 로봇 거리** 0.6 m 미만 주의 · 0.45 m 미만 경고. 로봇 카드의 **픽업존으로 / 대기 N(으)로 / 취소** 버튼으로 Nav2 목표를 보냄 — 픽업존은 1대씩만(다른 로봇이 가는 중이거나 안에 있으면 거부), 서빙 투어 중·캘리브레이션 중에도 거부 | 화면만 (저장 없음) |
 | 실행 (로봇별) | 시뮬레이션 · 실물 bringup(robots.yaml 의 `ssh`, 키 로그인만, 저장된 캘리브레이션 값 넣음) · Nav2(초기 위치 = `start_pose`) · RViz · 서빙 투어를 시작/정지, 출력 보기. "두 대 시뮬 시작 / 두 대 Nav2 시작 / 모두 정지". 같은 domain 에 odom 이 이미 있으면 시뮬을 안 켬, 시뮬과 실물 bringup 은 같이 안 켬, 서빙 투어는 Nav2 뒤에만 | 출력 `log/dashboard/<로봇>_<항목>.log`. 대시보드를 끄면 여기서 켠 프로세스도 정지 |
 | 오도메트리 (로봇별) | 직진(odom으로 1 m 재고 정지) → 줄자 실측 mm 입력 → `wheel_radius`, 제자리 회전(720°) → 방향 오차 ° 입력 → `wheel_separation`. 시뮬은 `/ground_truth`, IMU가 있으면 IMU 각이 자동 실측값 | `calibration/<로봇>/pinky_calibration.yaml` + `ROS_DOMAIN_ID=11 ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=… wheel_separation:=…` 명령 |
 | 카메라 | pinky_study 절차: 8×6 내부 코너 · 25 mm 체커보드, 실시간 코너 표시 · 커버리지 막대 · 캡처(C) 또는 `calib_img` 폴더 불러오기 → OpenCV 계산, 사진별 오차, 왜곡 보정 미리보기 | `calibration/<로봇>/camera/front_camera.yaml` (ROS camera_info) + `camera_matrix.npy` · `dist_coeffs.npy` |

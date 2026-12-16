@@ -24,6 +24,7 @@ from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.srv import GetParameters
+from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image, Imu, LaserScan
@@ -164,7 +165,7 @@ class RobotNode(Node):
         self.plan = []
         self.trail = collections.deque(maxlen=600)
         self.nav = {'state': 'idle', 'since': time.time(), 'distance': None, 'eta': None,
-                    'recoveries': 0, 'nav_time': None, 'goal': None}
+                    'recoveries': 0, 'nav_time': None, 'goal': None, 'target': None, 'target_label': None}
         self.cmd = (0.0, 0.0)
         self.scan_msg = None
         self.lidar_offset = None
@@ -175,6 +176,9 @@ class RobotNode(Node):
         self.create_subscription(NavigateToPose.Impl.FeedbackMessage, 'navigate_to_pose/_action/feedback',
                                  self.on_nav_feedback, 10)
         self.create_subscription(Twist, 'cmd_vel', self.on_cmd, 10)
+        self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self.goal_handle = None
+        self.nav_target = None          # name of the place the dashboard sent this robot to
         self.tf_buffer = tf2_ros.Buffer()
         try:        # only the static lidar mount is needed
             self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self, static_only=True)
@@ -295,6 +299,11 @@ class RobotNode(Node):
         latest = max(msg.status_list, key=lambda s: (s.goal_info.stamp.sec, s.goal_info.stamp.nanosec))
         state = NAV_STATE.get(latest.status, 'idle')
         with self.lock:
+            mine = self.goal_handle is not None and \
+                bytes(latest.goal_info.goal_id.uuid) == bytes(self.goal_handle.goal_id.uuid)
+            if not mine and self.nav_target is not None:      # someone else (serve_tour, RViz) took over
+                self.nav_target = None
+                self.nav.update(target=None, target_label=None)
             if state == self.nav['state']:
                 return
             self.nav.update(state=state, since=time.time())
@@ -315,6 +324,41 @@ class RobotNode(Node):
         with self.lock:
             self.rate('cmd_vel').tick()
             self.cmd = (msg.linear.x, msg.angular.z)
+
+    # ---------------------------------------------------------------- 명령: Nav2 goals
+    def go_to(self, name, pose, label, timeout=3.0):
+        """Send a NavigateToPose goal (map frame) and wait until Nav2 accepts it."""
+        if not self.nav_client.wait_for_server(timeout_sec=timeout):
+            raise RuntimeError(f'{self.robot["name"]}: Nav2가 꺼져 있습니다 (실행 탭에서 Nav2를 먼저 켜세요)')
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = 'map'
+        goal.pose.pose.position.x, goal.pose.pose.position.y = float(pose[0]), float(pose[1])
+        goal.pose.pose.orientation.z = math.sin(pose[2] / 2)
+        goal.pose.pose.orientation.w = math.cos(pose[2] / 2)
+        future = self.nav_client.send_goal_async(goal)
+        end = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        if not future.done() or not future.result().accepted:
+            raise RuntimeError(f'{self.robot["name"]}: Nav2가 목표를 받지 않았습니다')
+        with self.lock:
+            self.goal_handle = future.result()
+            self.nav_target = name
+            self.nav.update(target=name, target_label=label)
+        self.note(f'명령: {label}(으)로 이동 ({pose[0]:.3f}, {pose[1]:.3f})')
+        return name
+
+    def cancel_goal(self):
+        with self.lock:
+            handle = self.goal_handle
+        if handle is None or self.nav['state'] not in ('navigating', 'canceling'):
+            raise RuntimeError(f'{self.robot["name"]}: 진행 중인 이동이 없습니다')
+        handle.cancel_goal_async()
+        self.note('명령: 이동 취소')
+
+    def heading_to(self, name):
+        """True while this robot is on its way to (or parked at) the named place by a dashboard command."""
+        return self.nav_target == name and self.nav['state'] in ('navigating', 'canceling')
 
     def map_pose(self):
         """Best robot pose on the cafe map: AMCL (corrected odom) > ground truth (sim) > start pose + odom."""
@@ -821,6 +865,7 @@ class RobotNode(Node):
             return {
                 'id': self.robot['id'], 'name': self.robot['name'], 'color': self.robot.get('color'),
                 'domain_id': self.robot['domain_id'], 'namespace': self.get_namespace(),
+                'waiting': self.robot.get('waiting'),
                 'alive': alive,
                 'busy': bool(self.trial and self.trial['state'] in ('running', 'settling')),
                 'time': time.time(),

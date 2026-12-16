@@ -36,9 +36,9 @@ CATALOG = [
     {'id': 'rviz', 'name': 'RViz', 'kind': 'service',
      'desc': '이 로봇의 domain에서 Nav2 화면 (지도 · 경로 · 라이다).', 'options': []},
     {'id': 'serve_tour', 'name': '서빙 투어', 'kind': 'task',
-     'desc': 'Nav2로 픽업 → 테이블 → 순환 출구를 돌고 정지 오차 표를 남김. Nav2가 먼저 떠 있어야 함.',
+     'desc': 'Nav2로 픽업 → 테이블 → 순환 출구를 돌고 이 로봇의 대기존에서 끝남. 정지 오차 표를 남김. Nav2가 먼저 떠 있어야 함.',
      'options': [{'key': 'stops', 'label': '정지 위치 (비우면 전체)', 'type': 'text', 'default': '',
-                  'placeholder': 'pickup serve_T1 waiting'}]},
+                  'placeholder': 'pickup serve_T1 waiting_1'}]},
 ]
 ITEMS = {c['id']: c for c in CATALOG}
 
@@ -132,7 +132,7 @@ class ProcessManager:
     def build(self, robot_id, item, options):
         node = self.fleet.get(robot_id)
         robot = node.robot
-        pose = robot.get('start_pose', 'waiting')
+        pose = robot.get('start_pose', 'waiting_1')
         sim_on = self.running(robot_id, 'sim') or node.topic_alive('ground_truth')
         env = dict(os.environ, ROS_DOMAIN_ID=str(robot['domain_id']), PYTHONUNBUFFERED='1',
                    RCUTILS_COLORIZED_OUTPUT='0')
@@ -159,7 +159,7 @@ class ProcessManager:
             cmd = ['ros2', 'launch', 'pinky_navigation', 'gz_nav2_view.launch.xml',
                    f'use_sim_time:={str(sim_on)}']
         elif item == 'serve_tour':
-            cmd = ['ros2', 'run', 'pinky_serving_sim', 'serve_tour']
+            cmd = ['ros2', 'run', 'pinky_serving_sim', 'serve_tour', '--home', robot.get('waiting', 'waiting_1')]
             stops = str(opt['stops']).split()
             if stops:
                 cmd += ['--stops'] + stops

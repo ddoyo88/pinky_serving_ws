@@ -4,7 +4,7 @@
   ros2 launch pinky_serving_sim cafe_sim.launch.py nav:=false        # sim only (e.g. for SLAM)
   ros2 launch pinky_serving_sim cafe_sim.launch.py viewer:=false rviz:=false   # headless
 
-Same as pinky_mujoco/launch_sim.launch.py, except the tray is added to the URDF and the robot spawns on the waiting pose
+Same as pinky_mujoco/launch_sim.launch.py, except the tray is added to the URDF and the robot spawns on the waiting_1 pose
 (config/poses.yaml) so map coordinates equal the floor-plan coordinates (field corner = origin).
 pinky_mujoco takes the spawn point only from its physics config, so a copy with the new spawn
 is written next to the generated model and passed with --physics-config.
@@ -74,9 +74,9 @@ def generate_launch_description():
         DeclareLaunchArgument('world', default_value=str(PKG / 'worlds' / 'cafe.world')),
         DeclareLaunchArgument('map', default_value=str(PKG / 'maps' / 'cafe.yaml')),
         DeclareLaunchArgument('params_file', default_value=str(PKG / 'params' / 'cafe_nav2_params.yaml')),
-        DeclareLaunchArgument('spawn', default_value='waiting',
+        DeclareLaunchArgument('spawn', default_value='waiting_1',
                               description='Pose name in config/poses.yaml (robot always faces +x). '
-                                          'Nav2 initial pose stays at waiting; change it in RViz if needed.'),
+                                          'Nav2 initial pose stays at waiting_1; use cafe_nav.launch.py start_pose:= for another robot.'),
         DeclareLaunchArgument('tray', default_value='true', description='Serving tray behind the body (cafe_layout.yaml robot.tray)'),
         DeclareLaunchArgument('nav', default_value='true', description='Nav2 (AMCL + map_server) on maps/cafe.yaml'),
         DeclareLaunchArgument('rviz', default_value='true'),

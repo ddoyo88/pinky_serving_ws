@@ -34,9 +34,12 @@ loop:
   costmap_padding: 30        # Nav2 footprint_padding (params/cafe_nav2_params.yaml)
 
 # 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
+# 픽업존은 왼쪽 벽 가운데(y 900) 하나, 대기존은 로봇마다 하나씩 픽업존 위·아래로 대칭(중심 y 900 ± 450).
+# waiting_* 이름마다 같은 이름의 대기 위치(poses.yaml)가 생김. 어느 로봇이 어느 대기존을 쓰는지는 config/robots.yaml.
 zones:
-  pickup: {rect: [0, 700, 350, 1100], color: [0.20, 0.55, 0.95]}   # 350×400, 두산 팔 쪽 벽
-  waiting: {rect: [20, 300, 350, 600], color: [0.95, 0.75, 0.10]}  # 330×300
+  pickup: {rect: [0, 700, 350, 1100], color: [0.20, 0.55, 0.95]}       # 350×400, 두산 팔 쪽 벽, 한 번에 1대
+  waiting_1: {rect: [20, 300, 350, 600], color: [0.95, 0.75, 0.10]}    # 330×300, 서빙 1 (픽업존 아래)
+  waiting_2: {rect: [20, 1200, 350, 1500], color: [0.95, 0.75, 0.10]}  # 330×300, 서빙 2 (픽업존 위, y 900 기준 대칭)
 
 # 핑키 + 트레이 (base_footprint 기준, x 앞 · y 왼쪽, mm)
 # 몸체는 시뮬 모델(pinky_description 메시)에서 잰 값. 트레이는 임시로 핑키 크기 정도, 몸체 뒤에만 붙임.

@@ -75,9 +75,9 @@ def update_nav2_footprint(lay, path):
     import re
     fp = str(footprint(lay.raw))
     text, n = re.subn(r"footprint: '\[\[.*?\]\]'.*", f"footprint: '{fp}'  # cafe: body + tray (generate.py)", path.read_text())
-    x, y, yaw = lay.poses['waiting']
+    x, y, yaw = lay.poses['waiting_1']
     text = re.sub(r'initial_pose: \{.*', f'initial_pose: {{x: {x:.3f}, y: {y:.3f}, z: 0.0, yaw: {yaw:.3f}}}'
-                  '  # cafe: waiting pose = spawn (generate.py)', text)
+                  '  # cafe: waiting_1 pose = default spawn (generate.py)', text)
     path.write_text(text)
     return n
 
@@ -131,8 +131,9 @@ def draw_preview(lay, path):
             ax.annotate('', b_[:2], a_[:2], arrowprops=dict(arrowstyle='<->', color='#2a7', lw=1.4, ls='--'))
         ax.text(lo[0] - 0.05, (lo[1] + hi[1]) / 2, 'loop', rotation=90, ha='right', va='center', fontsize=8, color='#2a7')
     z = lay.raw['zones']
-    for name, label in (('pickup', 'pickup\n350×400'), ('waiting', 'waiting\n330×300')):
+    for name in z:
         x0, y0, x1, y1 = [v / 1000 for v in z[name]['rect']]
+        label = f'{name}\n{round((x1 - x0) * 1000)}×{round((y1 - y0) * 1000)}'
         ax.text((x0 + x1) / 2, y1 + 0.03, label, ha='center', va='bottom', fontsize=8)
     a = lay.raw['doosan_arm']
     ax.text(a['base'][0] / 1000, a['base'][1] / 1000 + 0.12, 'Doosan\narm', ha='center', fontsize=8)

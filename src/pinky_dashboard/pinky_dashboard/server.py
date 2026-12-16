@@ -64,7 +64,7 @@ class Fleet:
             print(f'[pinky_dashboard] 카페 지도 없음: {error}')
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
-            p = poses.get(node.robot.get('start_pose', 'waiting'))
+            p = poses.get(node.robot.get('start_pose', 'waiting_1'))
             if p:
                 node.start_pose = (p['x'], p['y'], p['yaw'])
 
@@ -101,6 +101,46 @@ class Fleet:
                 if pa and pb:
                     pairs.append({'a': a['id'], 'b': b['id'], 'distance': math.hypot(pa[0] - pb[0], pa[1] - pb[1])})
         return {'pairs': pairs, 'min_distance': min((p['distance'] for p in pairs), default=None)}
+
+    # ---------------------------------------------------------------- 명령: pickup / waiting
+    def zone(self, name):
+        for z in (self.map['info']['zones'] if self.map else []):
+            if z['name'] == name:
+                return z['rect']
+        return None
+
+    def command(self, robot_id, target):
+        """Send a robot to the pickup zone (one robot at a time) or back to its own waiting zone."""
+        node = self.get(robot_id)
+        name = node.robot['name']
+        poses = self.map['info']['poses'] if self.map else {}
+        if target == 'pickup':
+            place, label = 'pickup', '픽업존'
+        elif target == 'waiting':
+            place = node.robot.get('waiting', 'waiting_1')
+            label = '대기 ' + place.rsplit('_', 1)[-1] if place.startswith('waiting_') else place
+        else:
+            raise ValueError(f'목적지 {target!r} 없음 (pickup / waiting)')
+        if place not in poses:
+            raise RuntimeError(f'poses.yaml 에 {place} 가 없습니다 (generate 다시 실행)')
+        if not node.topic_alive('odom'):
+            raise RuntimeError(f'{name}: 연결되어 있지 않습니다')
+        if node.trial and node.trial['state'] in ('running', 'settling'):
+            raise RuntimeError(f'{name}: 캘리브레이션 시험 중입니다')
+        if self.procs.running(robot_id, 'serve_tour'):
+            raise RuntimeError(f'{name}: 서빙 투어가 Nav2를 쓰는 중입니다 (실행 탭에서 정지)')
+        if target == 'pickup':
+            rect = self.zone('pickup')
+            for other in self.nodes.values():
+                if other is node:
+                    continue
+                if other.heading_to('pickup'):
+                    raise RuntimeError(f'{other.robot["name"]}이(가) 픽업존으로 가는 중입니다 (픽업존은 한 번에 1대)')
+                p = other.map_pose()
+                if rect and p and rect[0] - 0.1 <= p[0] <= rect[2] + 0.1 and rect[1] - 0.1 <= p[1] <= rect[3] + 0.1:
+                    raise RuntimeError(f'픽업존에 {other.robot["name"]}이(가) 있습니다 (먼저 대기존으로 보내세요)')
+        pose = poses[place]
+        return node.go_to(place, (pose['x'], pose['y'], pose['yaw']), label)
 
     def estop(self, robot_id=None):
         for rid in ([robot_id] if robot_id else self.order):
@@ -310,6 +350,8 @@ ROUTES = {
     '/api/imu/topic': lambda n, b: n.set_imu_topic(b['topic']),
     '/api/imu/sample': lambda n, b: n.sample_imu(float(b.get('seconds', 10))),
     '/api/imu/save': lambda n, b: n.save_imu(),
+    '/api/nav/goto': lambda n, b: FLEET.command(n.robot['id'], b['target']),
+    '/api/nav/cancel': lambda n, b: n.cancel_goal(),
     '/api/proc/start': lambda n, b: FLEET.procs.start(n.robot['id'], b['item'], b.get('options')),
     '/api/proc/stop': lambda n, b: FLEET.procs.stop(n.robot['id'], b['item']),
 }

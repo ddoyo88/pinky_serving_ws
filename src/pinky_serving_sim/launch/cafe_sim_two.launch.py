@@ -9,7 +9,7 @@ cafe and the two robots do not see each other (fine for calibration and per-robo
 navigation checks, not for traffic between robots).
 
     ros2 launch pinky_serving_sim cafe_sim_two.launch.py            # viewer windows, no Nav2/RViz
-    ros2 launch pinky_serving_sim cafe_sim_two.launch.py nav:=true  # Nav2 per robot (AMCL starts at waiting)
+    ros2 launch pinky_serving_sim cafe_sim_two.launch.py nav:=true  # Nav2 per robot (AMCL starts at each robot's waiting zone)
 """
 from pathlib import Path
 
@@ -37,14 +37,14 @@ def robots_groups(context):
         if robot.get('namespace'):
             raise RuntimeError(f"{robot['id']}: cafe_sim_two supports domain_id split only (namespace '')")
         print(f"[cafe_sim_two] {robot['name']} ({robot['id']}): ROS_DOMAIN_ID={robot['domain_id']} "
-              f"spawn={robot.get('start_pose', 'waiting')}")
+              f"spawn={robot.get('start_pose', 'waiting_1')}")
         groups.append(GroupAction(scoped=True, actions=[
             SetEnvironmentVariable('ROS_DOMAIN_ID', str(robot['domain_id'])),
             SetEnvironmentVariable('PINKY_MODEL_DIR', str(Path.home() / '.cache/pinky_mujoco' / robot['id'])),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(PKG / 'launch' / 'cafe_sim.launch.py')),
                 launch_arguments={
-                    'spawn': robot.get('start_pose', 'waiting'),
+                    'spawn': robot.get('start_pose', 'waiting_1'),
                     'nav': cfg('nav'), 'rviz': cfg('rviz'), 'viewer': cfg('viewer'),
                     'camera': cfg('camera'), 'use_gpu': cfg('use_gpu'),
                 }.items()),

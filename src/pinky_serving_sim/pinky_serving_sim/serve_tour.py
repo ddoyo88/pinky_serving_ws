@@ -2,7 +2,7 @@
 """Drive a serving tour with Nav2 and report how close each stop is (layout check).
 
   ros2 run pinky_serving_sim serve_tour                      # pickup -> Tn -> loop exit, every table, then waiting
-  ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting
+  ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting_1
   ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip the loop exit after serving stops
 
 Serving stops are reached by Nav2's shortest path (always entering the aisle heading +x). Afterwards the
@@ -25,7 +25,7 @@ from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
 TABLES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']
-DEFAULT = [s for t in TABLES for s in ('pickup', f'serve_{t}')] + ['waiting']
+DEFAULT = [s for t in TABLES for s in ('pickup', f'serve_{t}')]   # + --home at the end
 
 
 def pose_msg(nav, p):
@@ -39,10 +39,13 @@ def pose_msg(nav, p):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--stops', nargs='+', default=DEFAULT)
+    ap.add_argument('--stops', nargs='+', default=None, help='default: every table with a pickup before it, then --home')
+    ap.add_argument('--home', default='waiting_1', help="this robot's waiting zone (waiting_1 / waiting_2), last stop of the default tour")
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
     ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
+    if a.stops is None:
+        a.stops = DEFAULT + [a.home]
     data = yaml.safe_load((Path(get_package_share_directory('pinky_serving_sim')) / 'config' / 'poses.yaml')
                           .read_text())
     poses, routes = data['poses'], ({} if a.no_exit else data.get('routes', {}))

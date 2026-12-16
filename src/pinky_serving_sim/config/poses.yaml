@@ -51,9 +51,13 @@ poses:
     x: 2.081
     y: 1.245
     yaw: 3.142
-  waiting:
+  waiting_1:
     x: 0.264
     y: 0.45
+    yaw: 0.0
+  waiting_2:
+    x: 0.264
+    y: 1.35
     yaw: 0.0
   pickup:
     x: 0.22

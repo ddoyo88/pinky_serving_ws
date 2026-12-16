@@ -251,11 +251,17 @@ function drawMap(s) {
   // zones and tables
   MAP.zones.forEach((z) => {
     const [x0, y0, x1, y1] = z.rect;
-    ctx.fillStyle = z.color + '33'; ctx.strokeStyle = z.color + 'aa'; ctx.lineWidth = 1;
+    // a waiting zone takes the colour of the robot that parks there
+    const owner = s.robots.find((r) => r.waiting === z.name);
+    const col = owner ? owner.color : z.color;
+    ctx.fillStyle = col + '26'; ctx.strokeStyle = col + 'aa'; ctx.lineWidth = 1; ctx.setLineDash(owner ? [5, 3] : []);
     ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
     ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
-    ctx.fillStyle = z.color; ctx.font = '600 11px system-ui';
-    ctx.fillText(z.name === 'pickup' ? '픽업' : z.name === 'waiting' ? '대기' : z.name, v.X(x0) + 4, v.Y(y1) + 13);
+    ctx.setLineDash([]);
+    ctx.fillStyle = col; ctx.font = '600 11px system-ui';
+    // waiting_1 -> 대기 1 (서빙 1's zone), waiting_2 -> 대기 2 (서빙 2's zone)
+    const wn = /^waiting_(\d+)$/.exec(z.name);
+    ctx.fillText(z.name === 'pickup' ? '픽업 (1대씩)' : wn ? '대기 ' + wn[1] : z.name, v.X(x0) + 4, v.Y(y1) + 13);
   });
   ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
@@ -336,6 +342,14 @@ $('map').addEventListener('mousemove', (e) => {
 });
 $('map').addEventListener('mouseleave', () => { $('map-coord').textContent = ''; });
 
+$('mon-side').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.go) {
+    const [rid, target] = b.dataset.go.split('|');
+    act(b, () => api('/api/nav/goto', { robot: rid, target }), `${robotName(rid)} → ${target === 'pickup' ? '픽업존' : '대기존'}`);
+  }
+  if (b.dataset.navcancel) act(b, () => api('/api/nav/cancel', { robot: b.dataset.navcancel }), `${robotName(b.dataset.navcancel)} 이동 취소`);
+});
 function updateMonitorStreams() {
   const on = currentPage() === 'monitor';
   document.querySelectorAll('[data-mcam]').forEach((img) => {
@@ -367,7 +381,11 @@ function renderMonitor(s) {
     monSig = sig;
     $('mon-side').innerHTML = s.robots.map((r) => `<div class="card mon-robot robot-card" style="--c:${r.color}" id="mon-${r.id}">
       <h2><span class="dot" data-m="dot"></span>${esc(r.name)} <span class="tag">domain ${r.domain_id}</span></h2>
-      <div class="nav" data-m="nav"></div><dl class="kv" data-m="kv"></dl>
+      <div class="nav" data-m="nav"></div>
+      <div class="row cmds"><button class="primary" data-go="${r.id}|pickup">픽업존으로</button>
+        <button data-go="${r.id}|waiting">${esc((r.waiting || '').replace(/^waiting_(\d+)$/, '대기 $1'))}(으)로</button>
+        <button class="ghost" data-navcancel="${r.id}">취소</button></div>
+      <dl class="kv" data-m="kv"></dl>
       <div class="task" data-m="task"></div>
       <div class="cam"><img data-mcam="${r.id}" alt=""><span data-m="nocam">영상 없음</span></div></div>`).join('');
     updateMonitorStreams();
@@ -377,7 +395,8 @@ function renderMonitor(s) {
     const q = (k) => card.querySelector(`[data-m="${k}"]`);
     const m = r.monitor, n = m.nav, p = m.pose;
     q('dot').className = 'dot ' + robotStatus(r)[0];
-    q('nav').innerHTML = `<span class="navst ${n.state}">${NAV_LABEL[n.state] || n.state}</span>
+    const tgt = n.target_label && ['navigating', 'canceling', 'succeeded'].includes(n.state) ? ` → ${esc(n.target_label)}` : '';
+    q('nav').innerHTML = `<span class="navst ${n.state}">${NAV_LABEL[n.state] || n.state}${tgt}</span>
       ${n.state === 'navigating' ? `<span class="muted small">남은 ${fmt(n.distance, 2)} m · ${fmt(n.eta, 0)} s · 복구 ${n.recoveries}회</span>` : `<span class="muted small">${new Date(n.since * 1000).toLocaleTimeString()}부터</span>`}`;
     const le = m.loc_error;
     q('kv').innerHTML = `

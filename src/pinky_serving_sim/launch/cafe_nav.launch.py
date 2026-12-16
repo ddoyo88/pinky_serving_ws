@@ -45,7 +45,7 @@ def setup(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('start_pose', default_value='waiting', description='Pose name in config/poses.yaml'),
+        DeclareLaunchArgument('start_pose', default_value='waiting_1', description='Pose name in config/poses.yaml'),
         DeclareLaunchArgument('yaw', default_value='', description='Initial yaw [rad]; empty = the pose yaw'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('map', default_value=str(PKG / 'maps' / 'cafe.yaml')),

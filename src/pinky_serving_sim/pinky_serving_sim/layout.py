@@ -86,7 +86,7 @@ def load(path=LAYOUT):
         b.append(Box(f'{name}_serve_mark', (cx, y, 0.001), (tray_x, tray_y, 0.002), PINK, collide=False, alpha=0.8))
 
     z = c['zones']
-    for name in ('pickup', 'waiting'):
+    for name in z:
         x0, y0, x1, y1 = map(mm, z[name]['rect'])
         b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
                      tuple(z[name]['color']), collide=False, alpha=0.6))
@@ -95,8 +95,9 @@ def load(path=LAYOUT):
     # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
     foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
     foot_len = foot_back + mm(r['body']['front'])
-    wx0, wy0, wx1, wy1 = map(mm, z['waiting']['rect'])
-    out.poses['waiting'] = ((wx0 + wx1) / 2 + foot_back - foot_len / 2, (wy0 + wy1) / 2, 0.0)
+    for name in sorted(n for n in z if n.startswith('waiting')):     # one parking spot per robot
+        wx0, wy0, wx1, wy1 = map(mm, z[name]['rect'])
+        out.poses[name] = ((wx0 + wx1) / 2 + foot_back - foot_len / 2, (wy0 + wy1) / 2, 0.0)
     px0, py0, px1, py1 = map(mm, z['pickup']['rect'])
     out.poses['pickup'] = (px0 + mm(r['wall_gap']) + foot_back, (py0 + py1) / 2, 0.0)
 
