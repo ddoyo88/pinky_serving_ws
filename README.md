@@ -30,7 +30,8 @@ config/cafe_layout.yaml (도면, mm)
 | 의자 | 좌석 120×120×140 + 등받이 22×120×230 × 8, 테이블 옆 20 | 라이다 125 mm 위로 막힌 면 |
 | 픽업존 / 대기 위치 | 350×400 (왼쪽 벽 가운데) / 330×300 (그 아래) | 바닥 표시만, 라이다에 안 보임 |
 | 서빙 정지 | 트레이 중심 = 테이블 x, 트레이 옆 끝 ~ 테이블 면 60 mm | 도면 "60" |
-| 핑키 + 트레이 | 몸체 120×120 + 뒤쪽 트레이 130×250 → 회전 지름 455 mm | Nav2 footprint에 반영 |
+| 핑키 몸체 | 앞 42 · 뒤 −76 · 폭 154 mm (base_footprint 기준) | pinky_description 메시에서 잰 값 |
+| 트레이 | 120×155 mm, 몸체 뒤 4 mm, 윗면 높이 120, 테두리 10 → 회전 지름 약 430 mm | 임시 크기. URDF에 붙여 MuJoCo·RViz에 보임, Nav2 footprint는 `generate`가 맞춤 |
 
 **좌표계:** 맵 원점 = 경기장 안쪽 왼쪽 아래 모서리, x 오른쪽 · y 위쪽 (REP 103). 도면 mm ÷ 1000 = 맵 좌표(m).
 로봇은 대기 위치에서 +x를 보고 시작하고, AMCL 초기 위치도 같은 곳 (`params/cafe_nav2_params.yaml`).
@@ -74,6 +75,7 @@ ros2 run pinky_serving_sim serve_tour --stops serve_T2 waiting # 원하는 곳�
 |---|---|---|
 | `nav` | `true` | Nav2 (AMCL + map_server, `maps/cafe.yaml`) |
 | `rviz` / `viewer` / `camera` | `true` | RViz / MuJoCo 창 / 전방 카메라 |
+| `tray` | `true` | 몸체 뒤 서빙 트레이 (`pinky_serving_sim/tray.py`, pinky_pro는 안 고침) |
 | `spawn` | `waiting` | 시작 위치 (`config/poses.yaml` 이름, 항상 +x를 봄) |
 | `use_gpu` | `false` | 하드웨어 OpenGL |
 

@@ -4,7 +4,7 @@
   ros2 launch pinky_serving_sim cafe_sim.launch.py nav:=false        # sim only (e.g. for SLAM)
   ros2 launch pinky_serving_sim cafe_sim.launch.py viewer:=false rviz:=false   # headless
 
-Same as pinky_mujoco/launch_sim.launch.py, except the robot spawns on the waiting pose
+Same as pinky_mujoco/launch_sim.launch.py, except the tray is added to the URDF and the robot spawns on the waiting pose
 (config/poses.yaml) so map coordinates equal the floor-plan coordinates (field corner = origin).
 pinky_mujoco takes the spawn point only from its physics config, so a copy with the new spawn
 is written next to the generated model and passed with --physics-config.
@@ -30,9 +30,12 @@ def share(pkg, *parts):
 
 def setup_sim(context):
     from pinky_mujoco.description import expand_urdf
+    from pinky_serving_sim.tray import add_tray
 
     cfg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
     urdf = expand_urdf(mappings={'cam_tilt_deg': cfg('cam_tilt_deg'), 'screen_tilt_deg': '-25'})
+    if cfg('tray').lower() == 'true':
+        urdf = add_tray(urdf, PKG / 'config' / 'cafe_layout.yaml')
     model_dir = Path(os.environ.get('PINKY_MODEL_DIR', str(Path.home() / '.cache/pinky_mujoco')))
     model_dir.mkdir(parents=True, exist_ok=True)
     urdf_path = model_dir / 'robot.urdf'
@@ -74,6 +77,7 @@ def generate_launch_description():
         DeclareLaunchArgument('spawn', default_value='waiting',
                               description='Pose name in config/poses.yaml (robot always faces +x). '
                                           'Nav2 initial pose stays at waiting; change it in RViz if needed.'),
+        DeclareLaunchArgument('tray', default_value='true', description='Serving tray behind the body (cafe_layout.yaml robot.tray)'),
         DeclareLaunchArgument('nav', default_value='true', description='Nav2 (AMCL + map_server) on maps/cafe.yaml'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('viewer', default_value='true', description='MuJoCo 3D window'),

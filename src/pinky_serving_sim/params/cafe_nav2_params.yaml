@@ -39,7 +39,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.25, y: 0.45, z: 0.0, yaw: 0.0}  # cafe: waiting pose (spawn)
+    initial_pose: {x: 0.264, y: 0.450, z: 0.0, yaw: 0.000}  # cafe: waiting pose = spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
@@ -183,7 +183,7 @@ local_costmap:
       height: 3
       resolution: 0.05
       #robot_radius: 0.22
-      footprint: '[[0.06, 0.06], [0.06, -0.06], [-0.06, -0.06], [-0.06, -0.125], [-0.19, -0.125], [-0.19, 0.125], [-0.06, 0.125], [-0.06, 0.06]]'  # cafe: body + tray (config/poses.yaml)
+      footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -223,7 +223,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_footprint
       #robot_radius: 0.22
-      footprint: '[[0.06, 0.06], [0.06, -0.06], [-0.06, -0.06], [-0.06, -0.125], [-0.19, -0.125], [-0.19, 0.125], [-0.06, 0.125], [-0.06, 0.06]]'  # cafe: body + tray (config/poses.yaml)
+      footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]

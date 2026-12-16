@@ -62,9 +62,8 @@ def load(path=LAYOUT):
     gap = mm(f['chair_gap'])
 
     r = c['robot']
-    tray_off = mm(r['tray_offset_x'])
-    tray_x, tray_y = map(mm, r['tray'])
-    body_x = mm(r['body'][0])
+    tb = tray_box(c)
+    tray_off, tray_x, tray_y = tb['x'], tb['length'], tb['width']
     serve_gap = mm(r['serve_gap'])
 
     for name, t in c['tables'].items():
@@ -95,8 +94,8 @@ def load(path=LAYOUT):
                  (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
 
     # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
-    foot_back = -tray_off + tray_x / 2            # base -> tray rear edge (0.19)
-    foot_len = foot_back + body_x / 2             # 0.25
+    foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
+    foot_len = foot_back + mm(r['body']['front'])
     wx0, wy0, wx1, wy1 = map(mm, z['waiting']['rect'])
     out.poses['waiting'] = ((wx0 + wx1) / 2 + foot_back - foot_len / 2, (wy0 + wy1) / 2, 0.0)
     px0, py0, px1, py1 = map(mm, z['pickup']['rect'])
@@ -112,15 +111,21 @@ def load(path=LAYOUT):
     return out
 
 
+def tray_box(raw):
+    """Tray centre x (base_footprint frame) and size, metres."""
+    b, tr = raw['robot']['body'], raw['robot']['tray']
+    length, width = mm(tr['length']), mm(tr['width'])
+    x = mm(b['rear']) - mm(tr['gap']) - length / 2
+    return {'x': x, 'length': length, 'width': width, 'height': mm(tr['height']), 'rim': mm(tr['rim'])}
+
+
 def footprint(raw):
     """Nav2 footprint polygon (body + tray), metres, base_footprint frame."""
-    r = raw['robot']
-    bx, by = map(mm, r['body'])
-    tx, ty = map(mm, r['tray'])
-    off = mm(r['tray_offset_x'])
-    front, back = off + tx / 2, off - tx / 2      # tray front edge (-0.06) and rear edge (-0.19)
-    pts = [[bx / 2, by / 2], [bx / 2, -by / 2], [front, -by / 2], [front, -ty / 2],
-           [back, -ty / 2], [back, ty / 2], [front, ty / 2], [front, by / 2]]
+    b = raw['robot']['body']
+    t = tray_box(raw)
+    front, rear, hw = mm(b['front']), mm(b['rear']), mm(b['width']) / 2
+    tf, tr, tw = t['x'] + t['length'] / 2, t['x'] - t['length'] / 2, t['width'] / 2
+    pts = [[front, hw], [front, -hw], [rear, -hw], [tf, -tw], [tr, -tw], [tr, tw], [tf, tw], [rear, hw]]
     return [[round(x, 3), round(y, 3)] for x, y in pts]
 
 
