@@ -36,6 +36,7 @@ class Layout:
     poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
     tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
     routes: dict = field(default_factory=dict)   # serve pose -> loop poses to leave by the other aisle
+    loop_margin: float = 0.0                     # corner clearance (wall and chairs), m
     raw: dict = field(default_factory=dict)
 
 
@@ -110,35 +111,41 @@ def load(path=LAYOUT):
 
 
 def loop_routes(out, c, table_x, chair_out):
-    """Turn points at the east end of both aisles and the exit route for every serving stop.
+    """Corner points of the loop and the exit route for every serving stop.
 
-    Rows = tables with the same y. The aisles lie between consecutive rows; the middle row's
-    east end (outer chair face) to the east wall is the vertical passage joining them.
+    Rows = tables with the same y; the two aisles lie between consecutive rows. The middle row's
+    east end (outer chair face) to the east wall is the vertical passage joining them. The corner x
+    is midway between "room to spin next to the wall" and "room to pass the middle-row chairs".
+    Exit = [corner of this aisle, corner of the other aisle, west end of the other aisle].
     """
     rows = sorted({cy for _, cy in out.tables.values()})
     if len(rows) != 3:
         return
     ty = mm(c['furniture']['table']['size'][1])
     lo, mid, hi = rows
-    aisle_lo = ((lo + ty / 2) + (mid - ty / 2)) / 2
-    aisle_hi = ((mid + ty / 2) + (hi - ty / 2)) / 2
+    aisles = {'lo': ((lo + ty / 2) + (mid - ty / 2)) / 2, 'hi': ((mid + ty / 2) + (hi - ty / 2)) / 2}
     fw = out.field[0]
+    pad = mm(c['loop']['costmap_padding'])
+    half_w = mm(c['robot']['body']['width']) / 2
     mid_east = max(cx for cx, cy in out.tables.values() if cy == mid) + table_x / 2 + chair_out
     r = turn_diameter(c) / 2
-    x = min((mid_east + fw) / 2, fw - r - mm(c['loop']['turn_margin']))
-    west = r + mm(c['loop']['turn_margin']) + 0.06                    # room to turn towards pickup
-    out.poses['loop_east_lo'] = (x, aisle_lo, math.pi / 2)
-    out.poses['loop_east_hi'] = (x, aisle_hi, -math.pi / 2)
-    out.poses['loop_west_lo'] = (west, aisle_lo, math.pi)
-    out.poses['loop_west_hi'] = (west, aisle_hi, math.pi)
+    x_min, x_max = mid_east + half_w + pad, fw - r - pad
+    x = (x_min + x_max) / 2
+    out.loop_margin = (x_max - x_min) / 2                               # same on both sides, m
+    west = r + pad + 0.06
+    out.poses['loop_east_lo'] = (x, aisles['lo'], math.pi / 2)        # face up: heading for the upper aisle
+    out.poses['loop_east_hi'] = (x, aisles['hi'], -math.pi / 2)       # face down
+    out.poses['loop_west_lo'] = (west, aisles['lo'], math.pi)
+    out.poses['loop_west_hi'] = (west, aisles['hi'], math.pi)
     for name in out.tables:
         lower = out.poses[f'serve_{name}'][1] < mid
-        # keep going +x to the east end, cross over, come back west along the other aisle
-        out.routes[f'serve_{name}'] = (['loop_east_lo', 'loop_east_hi', 'loop_west_hi'] if lower
-                                       else ['loop_east_hi', 'loop_east_lo', 'loop_west_lo'])
-    for k in ('loop_east_lo', 'loop_east_hi'):
-        px, py, _ = out.poses[k]
-        out.boxes.append(Box(f'zone_turn_{k[-2:]}', (px, py, 0.0003), (2 * r, 2 * r, 0.0006),
+        out.routes[f'serve_{name}'] = (['loop_east_lo', 'loop_corner_hi', 'loop_west_hi'] if lower
+                                       else ['loop_east_hi', 'loop_corner_lo', 'loop_west_lo'])
+    # arriving at the other aisle's corner from the passage: face west
+    out.poses['loop_corner_lo'] = (x, aisles['lo'], math.pi)
+    out.poses['loop_corner_hi'] = (x, aisles['hi'], math.pi)
+    for k in ('lo', 'hi'):
+        out.boxes.append(Box(f'zone_turn_{k}', (x, aisles[k], 0.0003), (2 * r, 2 * r, 0.0006),
                              (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
 
 

@@ -18,20 +18,20 @@ furniture:
 
 # 테이블 중심. 의자는 테이블 왼쪽·오른쪽(x 방향)에 1개씩, 서빙은 통로 쪽 면(serve_side)에서.
 # 3줄 × 2: 위·아래 줄은 벽~테이블 100, 가운데 줄(T5, T6)은 y 900 → 통로 2개, 각 (1800 - 3×220 - 2×100) / 2 = 470
-# 세 줄 모두 x 900 · 1700 으로 열 정렬: 오른쪽 의자 등받이(1972) ~ 오른쪽 벽 = 428 → 순환 동선의 세로 통로
+# 세 줄 모두 x 850 · 1650 으로 열 정렬: 오른쪽 의자 등받이(1922) ~ 오른쪽 벽 = 478 → 순환 동선의 세로 통로
 tables:
-  T1: {center: [900, 1590], serve_side: down}
-  T2: {center: [1700, 1590], serve_side: down}
-  T3: {center: [900, 210], serve_side: up}
-  T4: {center: [1700, 210], serve_side: up}
-  T5: {center: [900, 900], serve_side: down}    # 가운데 줄은 아래 통로에서 서빙
-  T6: {center: [1700, 900], serve_side: down}
+  T1: {center: [850, 1590], serve_side: down}
+  T2: {center: [1650, 1590], serve_side: down}
+  T3: {center: [850, 210], serve_side: up}
+  T4: {center: [1650, 210], serve_side: up}
+  T5: {center: [850, 900], serve_side: down}    # 가운데 줄은 아래 통로에서 서빙
+  T6: {center: [1650, 900], serve_side: down}
 
-# 순환 동선: 테이블까지는 Nav2 최단 경로(항상 +x로 통로에 들어감), 서빙 뒤에는 그대로 앞으로 가서
-# 오른쪽 끝에서 세로 통로로 꺾어 반대쪽 통로로 나옴 → 통로 안 제자리 회전·후진 없음.
-# 꺾는 지점 x = 오른쪽 벽 - (회전 반경 + turn_margin), y = 각 통로 가운데
+# 순환 동선: 테이블까지는 Nav2 최단 경로(항상 +x로 통로에 들어감). 서빙 뒤에는 그대로 앞으로 가서
+# 오른쪽 끝에서 꺾어 반대쪽 통로로 나옴 (아래로 들어가면 위로, 위로 들어가면 아래로). 통로 안 회전·후진 없음.
+# 꺾는 점 x: 벽 쪽 회전 여유(벽 - 회전 반경 - 패딩)와 세로 통로 의자 쪽 여유(의자 + 반폭 + 패딩)의 가운데
 loop:
-  turn_margin: 40
+  costmap_padding: 30        # Nav2 footprint_padding (params/cafe_nav2_params.yaml)
 
 # 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
 zones:

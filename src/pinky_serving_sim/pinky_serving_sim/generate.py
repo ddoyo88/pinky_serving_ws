@@ -89,7 +89,7 @@ def write_poses(lay, path):
             f'# turning diameter with tray: {turn_diameter(lay.raw) * 1000:.0f} mm\n')
     data = {'poses': poses}
     if lay.routes:
-        text += '# routes: after a serving stop, drive through these poses (east end, cross over, other aisle)\n'
+        text += '# routes: after a serving stop, go to these poses one by one (corner of this aisle, corner of the other aisle, its west end)\n'
         data['routes'] = lay.routes
     path.write_text(text + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
@@ -124,7 +124,7 @@ def draw_preview(lay, path):
         pts = [(x + c * px - s * py, y + s * px + c * py) for px, py in fp]
         ax.add_patch(Polygon(pts, closed=True, fc='none', ec='#d0307a', lw=1.2))
         ax.annotate('', (x + 0.09 * c, y + 0.09 * s), (x, y), arrowprops=dict(arrowstyle='->', color='#d0307a'))
-    if lay.routes:   # the loop: east along one aisle, cross at the east end, west along the other
+    if lay.routes:   # the loop: one aisle east, down/up the east passage, the other aisle west
         P = lay.poses
         lo, hi = P['loop_east_lo'], P['loop_east_hi']
         for a_, b_ in ((P['loop_west_lo'], lo), (lo, hi), (hi, P['loop_west_hi'])):
@@ -140,8 +140,7 @@ def draw_preview(lay, path):
         lo, hi = lay.poses['loop_east_lo'], lay.poses['loop_east_hi']
         ax.text(lo[0], lo[1] - 0.26, f'Ø{turn_diameter(lay.raw) * 1000:.0f}', ha='center', fontsize=8, color='#666')
         for y in (lo[1], hi[1]):
-            ax.annotate('', (1.45, y + 0.235), (1.45, y - 0.235), arrowprops=dict(arrowstyle='<->', color='#555'))
-            ax.text(1.47, y, 'aisle 470', rotation=90, va='center', fontsize=8, color='#555')
+            ax.text(0.52, y + 0.02, 'aisle 470', va='bottom', fontsize=8, color='#555')
     ax.set_xlim(-0.35, fw + 0.08)
     ax.set_ylim(-0.08, fh + 0.08)
     ax.set_aspect('equal')
@@ -167,6 +166,8 @@ def main():
     write_poses(lay, PKG_DIR / 'config' / 'poses.yaml')
     n = update_nav2_footprint(lay, PKG_DIR / 'params' / 'cafe_nav2_params.yaml')
     print(f'nav2 footprint ({n} costmaps): {footprint(lay.raw)} · turn Ø{turn_diameter(lay.raw) * 1000:.0f} mm')
+    if lay.routes:
+        print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, clearance {lay.loop_margin * 1000:.0f} mm (wall and chairs, after padding)')
     print(f'world: {len(lay.boxes)} models · map {RES} m/px · poses: {", ".join(lay.poses)}')
     if not a.no_preview:
         (ws / 'docs' / 'assets').mkdir(parents=True, exist_ok=True)

@@ -3,11 +3,12 @@
 
   ros2 run pinky_serving_sim serve_tour                      # pickup -> Tn -> loop exit, every table, then waiting
   ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting
-  ros2 run pinky_serving_sim serve_tour --no-loop ...        # skip the loop exit after serving stops
+  ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip the loop exit after serving stops
 
 Serving stops are reached by Nav2's shortest path (always entering the aisle heading +x). Afterwards the
-robot leaves by the loop in config/poses.yaml `routes`: forward to the east end, across, and back west
-along the other aisle (NavigateThroughPoses), so it never spins or reverses inside a 470 mm aisle.
+robot takes the loop exit in config/poses.yaml `routes`, one goal at a time: forward to the east corner
+of its aisle (turn there), along the east passage to the other aisle's corner (turn to face west), then
+to that aisle's west end. Entering low leaves high and vice versa; no spinning or reversing in an aisle.
 
 Needs cafe_sim.launch.py running (nav:=true). Error is measured against /ground_truth
 (the simulator's true pose), so AMCL drift shows up too. Exit code 1 if any stop fails.
@@ -40,11 +41,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stops', nargs='+', default=DEFAULT)
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
-    ap.add_argument('--no-loop', action='store_true', help='do not take the loop exit after serving')
+    ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
     data = yaml.safe_load((Path(get_package_share_directory('pinky_serving_sim')) / 'config' / 'poses.yaml')
                           .read_text())
-    poses, routes = data['poses'], ({} if a.no_loop else data.get('routes', {}))
+    poses, routes = data['poses'], ({} if a.no_exit else data.get('routes', {}))
 
     rclpy.init()
     nav = BasicNavigator()
@@ -57,19 +58,18 @@ def main():
     for name in a.stops:
         legs.append((name, [name]))
         if name in routes:
-            legs.append((f'exit_{name[6:]}', routes[name]))   # e.g. exit_T3 via loop_east_lo, ...
+            legs.append((f'exit_{name[6:]}', routes[name]))   # e.g. exit_T3: loop_east_lo, loop_corner_hi, loop_west_hi
     for label, names in legs:
-        ps = [poses[n] for n in names]
-        p = ps[-1]
         t0 = time.monotonic()
-        if len(ps) == 1:
+        for n in names:                              # one goal at a time: turn at the corners, not before them
+            p = poses[n]
             nav.goToPose(pose_msg(nav, p))
-        else:
-            nav.goThroughPoses([pose_msg(nav, q) for q in ps])
-        while not nav.isTaskComplete():
-            rclpy.spin_once(nav, timeout_sec=0.1)
-            if time.monotonic() - t0 > a.timeout:
-                nav.cancelTask()
+            while not nav.isTaskComplete():
+                rclpy.spin_once(nav, timeout_sec=0.1)
+                if time.monotonic() - t0 > a.timeout:
+                    nav.cancelTask()
+            if nav.getResult() != TaskResult.SUCCEEDED:
+                break
         result = nav.getResult()
         for _ in range(5):
             rclpy.spin_once(nav, timeout_sec=0.05)
