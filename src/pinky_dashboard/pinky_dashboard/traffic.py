@@ -1,6 +1,6 @@
 """교통 정리: when the two robots are about to meet head-on, one gives way in a corner pocket.
 
-The aisles (470 mm) and the east passage hold one robot (turning circle 430 mm), so two robots that
+The aisles (about 313 mm) and the east passage hold one robot (turning circle 430 mm), so two robots that
 meet there cannot pass. The manager compares the robots' Nav2 plans (the next AHEAD metres): if each plan
 runs into the other robot (head-on), or they come within CONFLICT_D of each other ahead of both robots in
 opposite or crossing directions, it starts a give-way episode:
