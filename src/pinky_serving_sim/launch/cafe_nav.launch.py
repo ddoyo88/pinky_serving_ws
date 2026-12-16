@@ -4,7 +4,7 @@ Same Nav2 as cafe_sim.launch.py nav:=true, but the AMCL initial pose comes from 
 name in config/poses.yaml (start_pose), so each robot (서빙 1 · 서빙 2) starts localized
 where it actually stands. Run it in the robot's ROS_DOMAIN_ID.
 
-    ROS_DOMAIN_ID=12 ros2 launch pinky_serving_sim cafe_nav.launch.py start_pose:=loop_west_hi
+    ROS_DOMAIN_ID=12 ros2 launch pinky_serving_sim cafe_nav.launch.py start_pose:=waiting_2
     ROS_DOMAIN_ID=11 ros2 launch pinky_serving_sim cafe_nav.launch.py use_sim_time:=false   # real robot
 """
 import os

@@ -12,8 +12,6 @@ PKG_DIR = Path(__file__).resolve().parents[1]          # src/pinky_serving_sim
 LAYOUT = PKG_DIR / 'config' / 'cafe_layout.yaml'
 
 CARDBOARD = (0.72, 0.55, 0.36)
-CHAIR = (0.85, 0.70, 0.50)
-BACKREST = (0.62, 0.45, 0.28)
 WALL = (0.92, 0.92, 0.90)
 PINK = (1.00, 0.45, 0.70)
 
@@ -35,10 +33,9 @@ class Layout:
     boxes: list = field(default_factory=list)
     poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
     tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
-    routes: dict = field(default_factory=dict)   # serve pose -> loop poses to leave by the other aisle
-    loop_margin: float = 0.0                     # corner clearance (wall and chairs), m
-    yield_spots: dict = field(default_factory=dict)  # name -> pocket by an east-row table (traffic: give way there)
-    lanes: dict = field(default_factory=dict)        # one-robot sections (aisles, east passage): [x0, y0, x1, y1]
+    routes: dict = field(default_factory=dict)   # serve pose -> poses to go through after serving (none now)
+    lanes: dict = field(default_factory=dict)    # one-robot sections [x0, y0, x1, y1] (the aisle)
+    gates: dict = field(default_factory=dict)    # gate_N -> waiting spot at the aisle entrance (traffic)
     raw: dict = field(default_factory=dict)
 
 
@@ -61,38 +58,36 @@ def load(path=LAYOUT):
 
     f = c['furniture']
     tx, ty, tz = map(mm, f['table']['size'])
-    sx, sy, sz = map(mm, f['chair_seat']['size'])
-    bt, bh = mm(f['chair_back']['thickness']), mm(f['chair_back']['height'])
-    gap = mm(f['chair_gap'])
 
     r = c['robot']
     tb = tray_box(c)
     tray_off, tray_x, tray_y = tb['x'], tb['length'], tb['width']
-    serve_gap = mm(r['serve_gap'])
+    centres = {name: tuple(map(mm, t['center'])) for name, t in c['tables'].items()}
 
     for name, t in c['tables'].items():
-        cx, cy = map(mm, t['center'])
+        cx, cy = centres[name]
         out.tables[name] = (cx, cy)
         b.append(Box(f'{name}_table', (cx, cy, tz / 2), (tx, ty, tz), CARDBOARD))
-        for side, d in (('L', -1), ('R', 1)):
-            seat_x = cx + d * (tx / 2 + gap + sx / 2)
-            b.append(Box(f'{name}_chair{side}_seat', (seat_x, cy, sz / 2), (sx, sy, sz), CHAIR))
-            back_x = cx + d * (tx / 2 + gap + sx - bt / 2)        # outer face of the seat
-            b.append(Box(f'{name}_chair{side}_back', (back_x, cy, bh / 2), (bt, sy, bh), BACKREST))
-        # serving stop: robot drives along x (yaw 0), tray (behind the body) centred on the table,
-        # tray side edge serve_gap from the table face
+        # serving stop: robot on the aisle's centre line facing -x (west, the way out), tray (behind the body,
+        # so east of it) centred on the table. It drives in eastwards, turns round on the centre line, serves
+        # and leaves forwards. The centre line is midway between this table's serving face and whatever faces
+        # it (other row / wall).
         s = 1 if t['serve_side'] == 'up' else -1
-        y = cy + s * (ty / 2 + serve_gap + tray_y / 2)
-        x = cx - tray_off
-        out.poses[f'serve_{name}'] = (x, y, 0.0)
-        b.append(Box(f'{name}_serve_mark', (cx, y, 0.001), (tray_x, tray_y, 0.002), PINK, collide=False, alpha=0.8))
+        face = cy + s * ty / 2
+        opposite = [oy - s * ty / 2 for ox, oy in centres.values() if s * (oy - cy) > 1e-6 and abs(ox - cx) < tx]
+        far = (min(opposite) if s > 0 else max(opposite)) if opposite else (fh if s > 0 else 0.0)
+        y = (face + far) / 2
+        x = cx + tray_off                     # tray_off < 0: tray centre behind the base
+        out.poses[f'serve_{name}'] = (x, y, math.pi)
+        b.append(Box(f'{name}_serve_mark', (cx, face + s * 0.02, 0.001), (tray_x, 0.03, 0.002), PINK,
+                     collide=False, alpha=0.8))
 
     z = c['zones']
     for name in z:
         x0, y0, x1, y1 = map(mm, z[name]['rect'])
         b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
                      tuple(z[name]['color']), collide=False, alpha=0.6))
-    loop_routes(out, c, tx, gap + sx)
+    aisle_traffic(out, c, tx, ty)
 
     # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
     foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
@@ -113,94 +108,36 @@ def load(path=LAYOUT):
     return out
 
 
-def loop_routes(out, c, table_x, chair_out):
-    """Corner points of the loop and the exit route for every serving stop.
+def aisle_traffic(out, c, tx, ty):
+    """The one aisle between the two rows (one robot at a time) and a waiting spot at its entrance per robot.
 
-    Rows = tables with the same y; the two aisles lie between consecutive rows. The middle row's
-    east end (outer chair face) to the east wall is the vertical passage joining them. The corner x
-    is midway between "room to spin next to the wall" and "room to pass the middle-row chairs".
-    Exit = [straight ahead past the table's chairs, corner of this aisle, corner of the other aisle,
-    west end of the other aisle].
-    The west end stays east of the waiting zones (its turn circle does not reach them).
+    lane: from the west faces of the tables to the east wall, between the rows. gate_N (yaml `gates`):
+    just west of the tables, facing +x, beside the aisle's centre line (south or north) so that a robot
+    leaving along the centre line passes it with both footprints padded and 30 mm between.
     """
     rows = sorted({cy for _, cy in out.tables.values()})
-    if len(rows) != 3:
+    if len(rows) != 2:
         return
-    ty = mm(c['furniture']['table']['size'][1])
-    lo, mid, hi = rows
-    aisles = {'lo': ((lo + ty / 2) + (mid - ty / 2)) / 2, 'hi': ((mid + ty / 2) + (hi - ty / 2)) / 2}
     fw = out.field[0]
     pad = mm(c['loop']['costmap_padding'])
-    half_w = mm(c['robot']['body']['width']) / 2
-    mid_east = max(cx for cx, cy in out.tables.values() if cy == mid) + table_x / 2 + chair_out
-    r = turn_diameter(c) / 2
-    x_min, x_max = mid_east + half_w + pad, fw - r - pad
-    x = (x_min + x_max) / 2
-    out.loop_margin = (x_max - x_min) / 2                               # same on both sides, m
-    # west end of the exit: east of the waiting zones, so turning there (turn circle + padding) never
-    # sweeps a robot parked in its waiting zone; it then drives to pickup / its waiting zone.
-    wait_east = max((mm(z['rect'][2]) for n, z in c.get('zones', {}).items() if n.startswith('waiting')),
-                    default=0.0)
-    west = max(r + pad + 0.06, wait_east + r + pad)
-    out.poses['loop_east_lo'] = (x, aisles['lo'], math.pi / 2)        # face up: heading for the upper aisle
-    out.poses['loop_east_hi'] = (x, aisles['hi'], -math.pi / 2)       # face down
-    out.poses['loop_west_lo'] = (west, aisles['lo'], math.pi)
-    out.poses['loop_west_hi'] = (west, aisles['hi'], math.pi)
-    fp = footprint(c)
-    rear = -min(p[0] for p in fp)
-    for name, (tx, _) in out.tables.items():
-        sx, sy, _ = out.poses[f'serve_{name}']
-        lower = sy < mid
-        loop = (['loop_east_lo', 'loop_corner_hi', 'loop_west_hi'] if lower
-                else ['loop_east_hi', 'loop_corner_lo', 'loop_west_lo'])
-        # first straight ahead until the tray has passed the table's chairs: turning on the spot at the
-        # serving stop (tray 60 mm from the table) swings the tray into the table
-        cx = min(tx + table_x / 2 + chair_out + rear + pad, x)
-        if cx > sx + 0.05:
-            out.poses[f'clear_{name}'] = (cx, sy, 0.0)
-            loop = [f'clear_{name}'] + loop
-        out.routes[f'serve_{name}'] = loop
-    # arriving at the other aisle's corner from the passage: face west
-    out.poses['loop_corner_lo'] = (x, aisles['lo'], math.pi)
-    out.poses['loop_corner_hi'] = (x, aisles['hi'], math.pi)
-    yield_pockets(out, c, x, aisles, rows, r, pad)
-    # one-robot sections: the two aisles from the west chairs to the east wall, and the east passage
-    west_face = min(cx for cx, _ in out.tables.values()) - table_x / 2 - chair_out
-    edges = {'lo': (lo + ty / 2, mid - ty / 2), 'hi': (mid + ty / 2, hi - ty / 2)}
-    for k, (y0, y1) in edges.items():
-        out.lanes[f'aisle_{k}'] = [round(v, 3) for v in (west_face, y0, fw, y1)]
-    out.lanes['passage'] = [round(v, 3) for v in (mid_east, aisles['lo'], fw, aisles['hi'])]
-    for k in ('lo', 'hi'):
-        out.boxes.append(Box(f'zone_turn_{k}', (x, aisles[k], 0.0003), (2 * r, 2 * r, 0.0006),
-                             (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
-
-
-def yield_pockets(out, c, x, aisles, rows, r, pad):
-    """Corner pockets east of the top/bottom-row east tables (T2, T4): one robot gives way there.
-
-    The pocket is straight on from the loop corner along the east passage (corner x), between the
-    corner's turning circle and the wall: the robot drives in forwards (facing the wall), and backs
-    out to the corner. Its pose y is midway between "tray clear of the corner's turning circle"
-    and "front clear of the wall" (both with the costmap padding).
-    """
     fp = footprint(c)
     front, rear = max(p[0] for p in fp), -min(p[0] for p in fp)
-    fh = out.field[1]
-    for k, row, sign in (('hi', rows[2], 1), ('lo', rows[0], -1)):
-        table = max((n for n, (tx, ty) in out.tables.items() if ty == row), key=lambda n: out.tables[n][0])
-        ay = aisles[k]
-        near = ay + sign * (r + pad + rear)                  # tray just outside the corner's turning circle
-        far = (fh - pad - front) if sign > 0 else (pad + front)
-        y = (near + far) / 2
-        name = f'yield_{table}'
-        out.poses[name] = (x, y, sign * math.pi / 2)
-        y0, y1 = (y - rear, y + front) if sign > 0 else (y - front, y + rear)     # footprint, along y
-        hw = max(abs(p[1]) for p in fp)
-        out.yield_spots[name] = {'table': table, 'entry': [round(x, 3), round(ay, 3)],
-                                 'back': round(abs(y - ay), 3), 'margin': round(abs(far - near) / 2, 3),
-                                 'rect': [round(v, 3) for v in (x - hw, y0, x + hw, y1)]}
-        out.boxes.append(Box(f'zone_{name}', (x, (y0 + y1) / 2, 0.0003), (2 * hw, y1 - y0, 0.0006),
+    hw = max(abs(p[1]) for p in fp)
+    west = min(cx for cx, _ in out.tables.values()) - tx / 2
+    y0, y1 = rows[0] + ty / 2, rows[1] - ty / 2
+    ay = (y0 + y1) / 2
+    out.lanes['aisle'] = [round(v, 3) for v in (west, y0, fw, y1)]
+    out.poses['aisle_mouth'] = (west - 0.10, ay, math.pi)          # leaving: just outside the aisle, facing west
+    gx = west - front - pad - 0.02
+    side = {'south': -1, 'north': 1}
+    for name, g in (c.get('gates') or {}).items():
+        gy = ay + side[g['side']] * (2 * (hw + pad) + 0.03)
+        out.poses[name] = (gx, gy, 0.0)
+        out.gates[name] = {'rect': [round(v, 3) for v in (gx - rear, gy - hw, gx + front, gy + hw)]}
+        out.boxes.append(Box(f'zone_{name}', (gx + (front - rear) / 2, gy, 0.0003), (front + rear, 2 * hw, 0.0006),
                              (0.55, 0.55, 0.55), collide=False, alpha=0.35))
+    r = turn_diameter(c) / 2
+    out.raw.setdefault('_checks', {})['aisle_turn_margin_mm'] = round(((y1 - y0) / 2 - r - pad) * 1000)
 
 
 def tray_box(raw):

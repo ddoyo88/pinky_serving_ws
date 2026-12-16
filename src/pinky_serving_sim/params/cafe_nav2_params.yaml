@@ -39,7 +39,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.264, y: 0.450, z: 0.0, yaw: 0.000}  # cafe: waiting_1 pose = default spawn (generate.py)
+    initial_pose: {x: 0.264, y: 0.250, z: 0.0, yaw: 0.000}  # cafe: waiting_1 pose = default spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
