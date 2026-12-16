@@ -35,6 +35,7 @@ class Layout:
     boxes: list = field(default_factory=list)
     poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
     tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
+    routes: dict = field(default_factory=dict)   # serve pose -> loop poses to leave by the other aisle
     raw: dict = field(default_factory=dict)
 
 
@@ -88,10 +89,7 @@ def load(path=LAYOUT):
         x0, y0, x1, y1 = map(mm, z[name]['rect'])
         b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
                      tuple(z[name]['color']), collide=False, alpha=0.6))
-    tc = z['turn_circle']
-    d = mm(tc['diameter'])
-    b.append(Box('zone_turn_circle', (mm(tc['center'][0]), mm(tc['center'][1]), 0.0003), (d, d, 0.0006),
-                 (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
+    loop_routes(out, c, tx, gap + sx)
 
     # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
     foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
@@ -109,6 +107,39 @@ def load(path=LAYOUT):
           Box('doosan_link2', (ax + 0.12, ay, 0.48), (0.30, 0.07, 0.07), grey, collide=False),
           Box('doosan_gripper', (ax + 0.27, ay, 0.42), (0.04, 0.06, 0.12), (0.2, 0.3, 0.6), collide=False)]
     return out
+
+
+def loop_routes(out, c, table_x, chair_out):
+    """Turn points at the east end of both aisles and the exit route for every serving stop.
+
+    Rows = tables with the same y. The aisles lie between consecutive rows; the middle row's
+    east end (outer chair face) to the east wall is the vertical passage joining them.
+    """
+    rows = sorted({cy for _, cy in out.tables.values()})
+    if len(rows) != 3:
+        return
+    ty = mm(c['furniture']['table']['size'][1])
+    lo, mid, hi = rows
+    aisle_lo = ((lo + ty / 2) + (mid - ty / 2)) / 2
+    aisle_hi = ((mid + ty / 2) + (hi - ty / 2)) / 2
+    fw = out.field[0]
+    mid_east = max(cx for cx, cy in out.tables.values() if cy == mid) + table_x / 2 + chair_out
+    r = turn_diameter(c) / 2
+    x = min((mid_east + fw) / 2, fw - r - mm(c['loop']['turn_margin']))
+    west = r + mm(c['loop']['turn_margin']) + 0.06                    # room to turn towards pickup
+    out.poses['loop_east_lo'] = (x, aisle_lo, math.pi / 2)
+    out.poses['loop_east_hi'] = (x, aisle_hi, -math.pi / 2)
+    out.poses['loop_west_lo'] = (west, aisle_lo, math.pi)
+    out.poses['loop_west_hi'] = (west, aisle_hi, math.pi)
+    for name in out.tables:
+        lower = out.poses[f'serve_{name}'][1] < mid
+        # keep going +x to the east end, cross over, come back west along the other aisle
+        out.routes[f'serve_{name}'] = (['loop_east_lo', 'loop_east_hi', 'loop_west_hi'] if lower
+                                       else ['loop_east_hi', 'loop_east_lo', 'loop_west_lo'])
+    for k in ('loop_east_lo', 'loop_east_hi'):
+        px, py, _ = out.poses[k]
+        out.boxes.append(Box(f'zone_turn_{k[-2:]}', (px, py, 0.0003), (2 * r, 2 * r, 0.0006),
+                             (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
 
 
 def tray_box(raw):

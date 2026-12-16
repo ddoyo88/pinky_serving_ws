@@ -17,18 +17,26 @@ furniture:
   chair_gap: 20                             # 테이블 옆면 ~ 의자 간격
 
 # 테이블 중심. 의자는 테이블 왼쪽·오른쪽(x 방향)에 1개씩, 서빙은 통로 쪽 면(serve_side)에서.
-# 벽~테이블 100 + 테이블 220 = 320 → 가운데 통로 1800 - 2×320 = 1160 (도면의 "통로 1160")
+# 3줄 × 2: 위·아래 줄은 벽~테이블 100, 가운데 줄(T5, T6)은 y 900 → 통로 2개, 각 (1800 - 3×220 - 2×100) / 2 = 470
+# 세 줄 모두 x 900 · 1700 으로 열 정렬: 오른쪽 의자 등받이(1972) ~ 오른쪽 벽 = 428 → 순환 동선의 세로 통로
 tables:
-  T1: {center: [1050, 1590], serve_side: down}
-  T2: {center: [1850, 1590], serve_side: down}
-  T3: {center: [1050, 210], serve_side: up}
-  T4: {center: [1850, 210], serve_side: up}
+  T1: {center: [900, 1590], serve_side: down}
+  T2: {center: [1700, 1590], serve_side: down}
+  T3: {center: [900, 210], serve_side: up}
+  T4: {center: [1700, 210], serve_side: up}
+  T5: {center: [900, 900], serve_side: down}    # 가운데 줄은 아래 통로에서 서빙
+  T6: {center: [1700, 900], serve_side: down}
+
+# 순환 동선: 테이블까지는 Nav2 최단 경로(항상 +x로 통로에 들어감), 서빙 뒤에는 그대로 앞으로 가서
+# 오른쪽 끝에서 세로 통로로 꺾어 반대쪽 통로로 나옴 → 통로 안 제자리 회전·후진 없음.
+# 꺾는 지점 x = 오른쪽 벽 - (회전 반경 + turn_margin), y = 각 통로 가운데
+loop:
+  turn_margin: 40
 
 # 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
 zones:
   pickup: {rect: [0, 700, 350, 1100], color: [0.20, 0.55, 0.95]}   # 350×400, 두산 팔 쪽 벽
   waiting: {rect: [20, 300, 350, 600], color: [0.95, 0.75, 0.10]}  # 330×300
-  turn_circle: {center: [1450, 900], diameter: 600}                 # 회전 공간 Ø600 표시
 
 # 핑키 + 트레이 (base_footprint 기준, x 앞 · y 왼쪽, mm)
 # 몸체는 시뮬 모델(pinky_description 메시)에서 잰 값. 트레이는 임시로 핑키 크기 정도, 몸체 뒤에만 붙임.

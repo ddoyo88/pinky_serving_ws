@@ -4,9 +4,9 @@
 
 ## 1. 한 줄 요약 & 시연
 
-![MuJoCo 카페 장면: 테이블 4 · 의자 8 · 픽업존(파랑) · 대기 위치(노랑) · 서빙 정지 위치(분홍)](docs/assets/cafe_mujoco.png)
+![MuJoCo 카페 장면: 테이블 6 (3줄 × 2열) · 의자 12 · 픽업존(파랑) · 대기 위치(노랑) · 서빙 정지 위치(분홍) · 오른쪽 끝 회전 지점(회색 원) · T6 서빙 위치의 핑키+트레이](docs/assets/cafe_mujoco.png)
 
-Pinky Pro가 트레이에 음료를 싣고 카페 테이블 4곳에 서빙하는 프로젝트. 지금 단계는 **실물 카페를 만들기 전에 도면 그대로 시뮬레이션 환경을 만들고 Nav2로 갈 수 있는지 확인**한 것까지입니다.
+Pinky Pro가 트레이에 음료를 싣고 카페 테이블 6곳에 서빙하는 프로젝트. 지금 단계는 **실물 카페를 만들기 전에 도면 그대로 시뮬레이션 환경을 만들고 Nav2로 갈 수 있는지 확인**한 것까지입니다.
 
 ---
 
@@ -26,10 +26,11 @@ config/cafe_layout.yaml (도면, mm)
 | 항목 | 값 | 근거 |
 |---|---|---|
 | 경기장 | 2400 × 1800 mm, 벽 높이 200 | 축구 경기장 그대로 사용 |
-| 테이블 | 220³ 막힌 박스 × 4, 벽에서 100 | 가운데 통로 1800 − 2×320 = **1160** |
-| 의자 | 좌석 120×120×140 + 등받이 22×120×230 × 8, 테이블 옆 20 | 라이다 125 mm 위로 막힌 면 |
+| 테이블 | 220³ 막힌 박스 × 6 (3줄 × 2열, 열 x 900 · 1700), 위·아래 줄은 벽에서 100 | 통로 2개, 각 (1800 − 3×220 − 2×100) / 2 = **470** |
+| 의자 | 좌석 120×120×140 + 등받이 22×120×230 × 12, 테이블 옆 20 | 라이다 125 mm 위로 막힌 면 |
 | 픽업존 / 대기 위치 | 350×400 (왼쪽 벽 가운데) / 330×300 (그 아래) | 바닥 표시만, 라이다에 안 보임 |
-| 서빙 정지 | 트레이 중심 = 테이블 x, 트레이 옆 끝 ~ 테이블 면 60 mm | 도면 "60" |
+| 서빙 정지 | 트레이 중심 = 테이블 x, 트레이 옆 끝 ~ 테이블 면 60 mm. 가운데 줄(T5·T6)은 아래 통로에서 | 도면 "60" |
+| 순환 동선 | 오른쪽 의자 등받이(1972) ~ 오른쪽 벽 = 428 mm 세로 통로, 꺾는 점 x 2146 (벽 − 회전 반경 − 40) | 통로 안에서는 직진만 |
 | 핑키 몸체 | 앞 42 · 뒤 −76 · 폭 154 mm (base_footprint 기준) | pinky_description 메시에서 잰 값 |
 | 트레이 | 120×155 mm, 몸체 뒤 4 mm, 윗면 높이 120, 테두리 10 → 회전 지름 약 430 mm | 임시 크기. URDF에 붙여 MuJoCo·RViz에 보임, Nav2 footprint는 `generate`가 맞춤 |
 
@@ -37,7 +38,9 @@ config/cafe_layout.yaml (도면, mm)
 로봇은 대기 위치에서 +x를 보고 시작하고, AMCL 초기 위치도 같은 곳 (`params/cafe_nav2_params.yaml`).
 TF: `map → odom → base_footprint → base_link → …` (pinky_description 그대로).
 
-**확인 필요 (도면 그림이 텍스트로만 와서 추정한 값):** 테이블 x 위치(1050, 1850), 대기 위치 자리, 회전 공간 Ø600 중심(1450, 900), 트레이 방향.
+**서빙 동선 (순환):** 테이블까지는 Nav2 최단 경로로 가고(항상 +x로 통로에 들어감), 서빙 뒤에는 회전·후진 없이 그대로 앞으로 가서 오른쪽 끝 세로 통로로 꺾은 뒤 **반대쪽 통로로 나옵니다** (`poses.yaml`의 `routes`, NavigateThroughPoses). 470 mm 통로는 회전 지름 430 mm에 여유가 20 mm뿐이라 통로 안에서 돌지 않게 한 것이고, 후진하지 않으니 트레이에 가려지는 뒤쪽을 볼 필요도 없습니다.
+
+**확인 필요 (도면 그림이 텍스트로만 와서 추정한 값):** 대기 위치 자리, 트레이 방향.
 `config/cafe_layout.yaml`만 고치고 다시 만들면 됩니다.
 
 ---
@@ -67,8 +70,9 @@ source install/setup.bash
 ### 5-1. Simulation
 ```bash
 ros2 launch pinky_serving_sim cafe_sim.launch.py               # MuJoCo 창 + Nav2 + RViz
-ros2 run pinky_serving_sim serve_tour                          # 픽업 → T1 → T2 → T4 → T3 → 대기, 정지 오차 표
-ros2 run pinky_serving_sim serve_tour --stops serve_T2 waiting # 원하는 곳만
+ros2 run pinky_serving_sim serve_tour                          # 테이블마다 픽업 → Tn → 순환 출구, 마지막 대기. 정지 오차 표
+ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting # 원하는 곳만 (서빙 뒤 순환 출구는 자동)
+ros2 run pinky_serving_sim serve_tour --no-loop ...            # 순환 출구 없이
 ```
 
 | launch 옵션 | 기본값 | 설명 |
@@ -83,6 +87,11 @@ ros2 run pinky_serving_sim serve_tour --stops serve_T2 waiting # 원하는 곳�
 ```bash
 # config/cafe_layout.yaml 수정 후
 ros2 run pinky_serving_sim generate     # world · map · poses · 평면도 다시 만들기
+```
+
+시연 사진 다시 찍기 (시뮬을 한 번 띄운 뒤, ROS 없이):
+```bash
+MUJOCO_GL=egl python3 scripts/render_scene.py              # docs/assets/cafe_mujoco.png, 로봇은 serve_T6
 ```
 
 SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
