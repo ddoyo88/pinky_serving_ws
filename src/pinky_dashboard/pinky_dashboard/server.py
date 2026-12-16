@@ -26,6 +26,7 @@ from rclpy.context import Context
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.signals import SignalHandlerOptions
 
+from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 
 FLEET = None
@@ -35,7 +36,7 @@ WEB_DIR = None
 class Fleet:
     """One RobotNode per robot, each in its own Context (domain) with its own executor."""
 
-    def __init__(self, robots, data_dir, ros_args):
+    def __init__(self, robots, data_dir, ros_args, ws_dir):
         ids = [r['id'] for r in robots]
         if len(set(ids)) != len(ids):
             raise ValueError(f'robot id가 겹칩니다: {ids}')
@@ -54,6 +55,7 @@ class Fleet:
             self.nodes[robot['id']] = node
             self.contexts.append(context)
             self.executors.append(executor)
+        self.procs = ProcessManager(self, str(ws_dir))
 
     def get(self, robot_id):
         if robot_id not in self.nodes:
@@ -73,14 +75,18 @@ class Fleet:
                     t['path'] = t['gt_path'] = []
                 if snap['odometry']['active']:
                     snap['odometry']['active']['path'] = snap['odometry']['active']['gt_path'] = []
+            snap['procs'] = self.procs.snapshot(rid)
             robots.append(snap)
-        return {'time': time.time(), 'robots': robots}
+        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG}
 
     def estop(self, robot_id=None):
         for rid in ([robot_id] if robot_id else self.order):
             self.get(rid).estop()
 
     def shutdown(self):
+        n = self.procs.stop_all(wait=True)       # processes the dashboard started go down with it
+        if n:
+            print(f'[pinky_dashboard] {n}개 프로세스 정지')
         for node in self.nodes.values():
             node.publish_cmd(0.0, 0.0)
         for executor in self.executors:
@@ -161,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == '/api/camera/snapshot':
                 jpg = FLEET.get(q.get('robot', '')).preview_jpeg(int(q.get('w', 960)))
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
+            if url.path == '/api/proc/log':
+                return self.send(200, FLEET.procs.log(q.get('robot', ''), q.get('item', ''), int(q.get('after', 0))))
             if url.path == '/api/camera/thumb':
                 jpg = FLEET.get(q.get('robot', '')).thumb(int(q['i']))
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'missing'})
@@ -233,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             if url.path == '/api/estop':      # no robot -> every robot
                 return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
+            if url.path == '/api/proc/stop_all':
+                return self.send(200, {'ok': True, 'result': FLEET.procs.stop_all(b.get('robot'))})
             route = ROUTES.get(url.path)
             if route is None:
                 return self.send(404, {'error': f'unknown {url.path}'})
@@ -273,6 +283,8 @@ ROUTES = {
     '/api/imu/topic': lambda n, b: n.set_imu_topic(b['topic']),
     '/api/imu/sample': lambda n, b: n.sample_imu(float(b.get('seconds', 10))),
     '/api/imu/save': lambda n, b: n.save_imu(),
+    '/api/proc/start': lambda n, b: FLEET.procs.start(n.robot['id'], b['item'], b.get('options')),
+    '/api/proc/stop': lambda n, b: FLEET.procs.stop(n.robot['id'], b['item']),
 }
 
 
@@ -288,7 +300,7 @@ def main(args=None):
     opts, ros_args = parser.parse_known_args(args)
     WEB_DIR = pathlib.Path(opts.web_dir)
 
-    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args)
+    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1])
     server = ThreadingHTTPServer((opts.host, opts.port), Handler)
     server.daemon_threads = True
 

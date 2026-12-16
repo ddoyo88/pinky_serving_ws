@@ -23,6 +23,7 @@ config/cafe_layout.yaml (도면, mm)
 config/robots.yaml (서빙 1 = ROS_DOMAIN_ID 11, 서빙 2 = 12)
         ├─► cafe_sim_two.launch.py ── domain 별로 카페 시뮬 1개씩
         └─► pinky_dashboard (웹, http://localhost:8080) ── 로봇마다 rclpy Context 하나: odom·ground_truth·camera·imu 받기, cmd_vel 내기
+                ├─► 실행 탭: 로봇 domain 에서 시뮬 · 실물 bringup(SSH) · Nav2(cafe_nav.launch.py) · RViz · serve_tour 를 켜고 끔
                 └─► calibration/<serving1|serving2>/pinky_calibration.yaml · camera/front_camera.yaml
 ```
 
@@ -109,10 +110,11 @@ ros2 launch pinky_serving_sim cafe_sim_two.launch.py   # 시뮬 2대 (서빙 1 d
 ros2 run pinky_dashboard dashboard                     # 브라우저로 http://localhost:8080 (다른 PC: http://<IP>:8080)
 ```
 로봇 2대는 **ROS_DOMAIN_ID로 나눕니다** ([ADR-02](docs/decisions.md), `config/robots.yaml`). 실물은 로봇마다 라즈베리파이에서 `export ROS_DOMAIN_ID=11`(서빙 1) / `12`(서빙 2) 후 bringup.
-지금은 **캘리브레이션**만 동작하고 실행·관제·명령 탭은 다음 단계입니다. 위쪽에 로봇마다 상태 칸(토픽 Hz · 배터리 · 그 로봇만 **정지**), 오른쪽 위 **전체 비상 정지**(Space)는 두 로봇 모두 시험을 멈추고 cmd_vel 0을 보냅니다. 캘리브레이션은 위의 **서빙 1 / 서빙 2**를 골라 로봇마다 따로 하고, 결과도 로봇별 폴더에 저장됩니다.
+지금은 **실행 · 캘리브레이션**이 동작하고 관제·명령 탭은 다음 단계입니다. 위쪽에 로봇마다 상태 칸(토픽 Hz · 배터리 · 그 로봇만 **정지**), 오른쪽 위 **전체 비상 정지**(Space)는 두 로봇 모두 시험을 멈추고 cmd_vel 0을 보냅니다. 캘리브레이션은 위의 **서빙 1 / 서빙 2**를 골라 로봇마다 따로 하고, 결과도 로봇별 폴더에 저장됩니다.
 
 | 탭 | 하는 일 | 결과 |
 |---|---|---|
+| 실행 (로봇별) | 시뮬레이션 · 실물 bringup(robots.yaml 의 `ssh`, 키 로그인만, 저장된 캘리브레이션 값 넣음) · Nav2(초기 위치 = `start_pose`) · RViz · 서빙 투어를 시작/정지, 출력 보기. "두 대 시뮬 시작 / 두 대 Nav2 시작 / 모두 정지". 같은 domain 에 odom 이 이미 있으면 시뮬을 안 켬, 시뮬과 실물 bringup 은 같이 안 켬, 서빙 투어는 Nav2 뒤에만 | 출력 `log/dashboard/<로봇>_<항목>.log`. 대시보드를 끄면 여기서 켠 프로세스도 정지 |
 | 오도메트리 (로봇별) | 직진(odom으로 1 m 재고 정지) → 줄자 실측 mm 입력 → `wheel_radius`, 제자리 회전(720°) → 방향 오차 ° 입력 → `wheel_separation`. 시뮬은 `/ground_truth`, IMU가 있으면 IMU 각이 자동 실측값 | `calibration/<로봇>/pinky_calibration.yaml` + `ROS_DOMAIN_ID=11 ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=… wheel_separation:=…` 명령 |
 | 카메라 | pinky_study 절차: 8×6 내부 코너 · 25 mm 체커보드, 실시간 코너 표시 · 커버리지 막대 · 캡처(C) 또는 `calib_img` 폴더 불러오기 → OpenCV 계산, 사진별 오차, 왜곡 보정 미리보기 | `calibration/<로봇>/camera/front_camera.yaml` (ROS camera_info) + `camera_matrix.npy` · `dist_coeffs.npy` |
 | IMU | BNO055 정지 측정(자이로 바이어스·노이즈, \|a\|, 기울기), 회전 시험 때 자이로 단위·방향 점검 | yaml의 `imu:` |
@@ -132,6 +134,8 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
   와이파이 없이 시뮬만 할 때는 터미널마다 `source scripts/sim_env.sh` (루프백 전용, 실물 로봇과는 통신 안 됨).
 - 2대 시뮬은 pinky_mujoco가 로봇 1대만 시뮬하므로 **로봇마다 다른 카페**에 있음 (서로 안 보임). 캘리브레이션·로봇별 주행 확인용이고, 두 로봇이 서로 비키는 시험은 한 월드 2대 시뮬이 필요 (아직 없음).
 - upstream `dev/multi` 브랜치(namespace 방식)는 `wheel_radius`·`wheel_separation` 파라미터를 없애 로봇별 캘리브레이션을 넣을 수 없어서 domain 분리를 택함 ([ADR-02](docs/decisions.md)).
+- 서빙 2처럼 `start_pose` 의 yaw 가 0 이 아닌 곳(loop_west_hi = 3.142)에서 시뮬은 항상 +x 를 보고 시작 → Nav2 를 pose yaw 로 띄우면 AMCL 이 180° 틀림. 대시보드는 시뮬일 때 `cafe_nav.launch.py yaw:=0.0` 을 넘김.
+- Nav2 를 정지하면 `component_container_isolated` 가 종료 중에 SIGSEGV 를 냄 (Nav2 쪽 종료 문제, 동작에는 영향 없음).
 - 대시보드가 SIGTERM에 안 꺼지던 문제 → rclpy 신호 처리기를 끄고(`SignalHandlerOptions.NO`) 서버가 직접 처리.
 - `pinky_imu_bno055`가 자이로를 **deg/s**로 내보냄(원시값 ÷ 16), `sensor_msgs/Imu` 규약은 rad/s. 서브모듈은 안 고치고 대시보드 IMU 탭에서 확인만 함. robot_localization 등에 넣을 때 주의.
 - pinky_pro에는 캘리브레이션 코드가 없음. 카메라 절차는 [pinky_study](https://github.com/pinklab-art/pinky_study/blob/main/1_pinky_blue/part3/01_calibration.md)(Pinky Blue, pinkylib — 소스 비공개)를 OpenCV로 다시 구현.

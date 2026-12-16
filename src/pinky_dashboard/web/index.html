@@ -41,12 +41,19 @@
 
   <!-- ============================== 준비 중 페이지 -->
   <section class="page" id="page-launch" hidden>
-    <div class="card soon"><h3>실행 (다음 단계)</h3>
-      <p>여기서 버튼 하나로 띄우고 끄게 됩니다. 지금은 터미널에서 실행하세요.</p>
-      <ul><li>시뮬레이션: <code>ros2 launch pinky_serving_sim cafe_sim.launch.py</code></li>
-      <li>시뮬레이션 2대 (서빙 1 · 서빙 2, 로봇마다 ROS_DOMAIN_ID): <code>ros2 launch pinky_serving_sim cafe_sim_two.launch.py</code></li>
-      <li>실물 bringup (로봇마다 라즈베리파이에서, 캘리브레이션 값 적용):<div id="launch-cmds"></div></li>
-      <li>Nav2 · SLAM · 서빙 투어</li></ul></div>
+    <div class="launch-bar">
+      <button class="primary" id="ln-sim-all">두 대 시뮬 시작</button>
+      <button id="ln-nav-all">두 대 Nav2 시작</button>
+      <button class="ghost" id="ln-stop-all">대시보드가 켠 것 모두 정지</button>
+      <span class="muted small">로봇마다 자기 ROS_DOMAIN_ID에서 실행합니다. 대시보드를 끄면 여기서 켠 프로세스도 같이 꺼집니다.</span>
+    </div>
+    <div class="grid g2" id="ln-robots"></div>
+    <div class="card" id="ln-logcard">
+      <h3>출력 <span class="tag" id="ln-log-title">항목의 '로그'를 누르세요</span>
+        <label class="toggle"><input type="checkbox" id="ln-follow" checked> 자동 스크롤</label></h3>
+      <div class="cmd"><code id="ln-log-cmd">—</code></div>
+      <pre class="console" id="ln-log"></pre>
+    </div>
   </section>
   <section class="page" id="page-monitor" hidden>
     <div class="card soon"><h3>관제 (다음 단계)</h3>

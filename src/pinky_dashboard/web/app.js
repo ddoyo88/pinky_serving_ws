@@ -132,8 +132,8 @@ function render(s) {
   $('calib-file').textContent = R.calib_file;
   $('log-robot').textContent = R.name;
   renderLog(R.log);
-  $('launch-cmds').innerHTML = s.robots.map((r) => `<code>${esc(r.name)}: ${esc(r.odometry.saved ? r.odometry.saved.launch : r.odometry.command.replace(/ wheel_radius.*/, ''))}</code>`).join('');
   if (currentPage() === 'overview') renderOverview(s);
+  if (currentPage() === 'launch') renderLaunch(s);
   if (currentPage() === 'calib') {
     const tab = currentTab();
     if (tab === 'odom') renderOdom(R);
@@ -184,6 +184,127 @@ function renderOverview(s) {
       <div class="sect"><h3>로그</h3><div class="log">${log}</div></div></div>`;
   }).join('');
 }
+// ------------------------------------------------------------------ 실행 (launch)
+const lnOpts = {};               // robot -> item -> option values (kept across re-renders)
+let lnSig = '', lnLog = null;    // lnLog: { robot, item, seq }
+const ST_LABEL = { running: '실행 중', stopping: '정지 중…', stopped: '정지됨', done: '완료', failed: '실패', external: '밖에서 실행 중' };
+function dur(sec) {
+  sec = Math.floor(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+}
+function optVal(rid, item, o) {
+  const v = lnOpts[rid] && lnOpts[rid][item] && lnOpts[rid][item][o.key];
+  return v === undefined ? o.default : v;
+}
+function renderLaunch(s) {
+  const sig = JSON.stringify([s.robots.map((r) => [r.id, r.alive, Object.entries(r.procs).map(([k, p]) => [k, p && p.state, p && p.pid, p && p.code])]), lnLog && [lnLog.robot, lnLog.item]]);
+  const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ln-robots');
+  if (sig !== lnSig && !typing) {
+    lnSig = sig;
+    $('ln-robots').innerHTML = s.robots.map((r) => {
+      const cmds = r.procs._commands;
+      const rows = s.catalog.map((c) => {
+        const p = r.procs[c.id];
+        const state = p ? p.state : null;
+        const live = state === 'running' || state === 'stopping';
+        const opts = c.options.map((o) => o.type === 'bool'
+          ? `<label><input type="checkbox" data-opt="${r.id}|${c.id}|${o.key}" ${optVal(r.id, c.id, o) ? 'checked' : ''} ${live ? 'disabled' : ''}> ${esc(o.label)}</label>`
+          : `<label>${esc(o.label)} <input type="text" data-opt="${r.id}|${c.id}|${o.key}" value="${esc(optVal(r.id, c.id, o))}" placeholder="${esc(o.placeholder || '')}" ${live ? 'disabled' : ''}></label>`).join('');
+        const noSsh = c.id === 'bringup' && !cmds.ssh;
+        const extra = c.id === 'bringup'
+          ? `<div class="po">${noSsh ? 'ssh 미설정 — 로봇에서 직접:' : 'ssh ' + esc(cmds.ssh) + ' 에서:'} <code>${esc(cmds.bringup)}</code></div>` : '';
+        const sel = lnLog && lnLog.robot === r.id && lnLog.item === c.id;
+        return `<div class="proc ${sel ? 'sel' : ''}">
+          <div class="pn">${esc(c.name)} ${state ? `<span class="st ${state}">${ST_LABEL[state] || state}${state === 'failed' || (state === 'stopped' && p.code !== null) ? ' · ' + p.code : ''}</span>` : '<span class="st">꺼짐</span>'}
+            <span class="muted small" data-up="${r.id}|${c.id}"></span></div>
+          <div class="pb">
+            ${live ? `<button data-ln-stop="${r.id}|${c.id}">정지</button>`
+                   : `<button class="primary" data-ln-start="${r.id}|${c.id}" ${noSsh || state === 'external' ? 'disabled' : ''}>${c.kind === 'task' ? '실행' : '시작'}</button>`}
+            <button class="ghost" data-ln-log="${r.id}|${c.id}" ${p && p.pid ? '' : 'disabled'}>로그</button></div>
+          <div class="pd">${esc(c.desc)}</div>
+          ${opts ? `<div class="po">${opts}</div>` : ''}${extra}
+          <div class="last" data-last="${r.id}|${c.id}"></div></div>`;
+      }).join('');
+      const [st, txt] = robotStatus(r);
+      return `<div class="card robot-card" style="--c:${r.color}">
+        <h2><span class="dot ${st}"></span>${esc(r.name)} <span class="tag">${txt}</span><span class="tag">ROS_DOMAIN_ID ${r.domain_id}</span>
+          <button class="ghost tiny" data-ln-stoprobot="${r.id}">이 로봇 모두 정지</button></h2>${rows}</div>`;
+    }).join('');
+  }
+  // fast-changing parts without rebuilding
+  s.robots.forEach((r) => s.catalog.forEach((c) => {
+    const p = r.procs[c.id];
+    const up = document.querySelector(`[data-up="${r.id}|${c.id}"]`);
+    const last = document.querySelector(`[data-last="${r.id}|${c.id}"]`);
+    if (up) up.textContent = p && p.pid ? (p.state === 'running' ? '' : '실행 ') + dur(p.uptime) + ` · pid ${p.pid}` : '';
+    if (last) last.textContent = p && p.last ? p.last : '';
+  }));
+}
+$('ln-robots').addEventListener('change', (e) => {
+  const k = e.target.dataset.opt; if (!k) return;
+  const [rid, item, key] = k.split('|');
+  ((lnOpts[rid] = lnOpts[rid] || {})[item] = lnOpts[rid][item] || {})[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+});
+$('ln-robots').addEventListener('input', (e) => {
+  const k = e.target.dataset.opt; if (!k || e.target.type === 'checkbox') return;
+  const [rid, item, key] = k.split('|');
+  ((lnOpts[rid] = lnOpts[rid] || {})[item] = lnOpts[rid][item] || {})[key] = e.target.value;
+});
+function lnStart(rid, item, btn) {
+  const c = S.catalog.find((x) => x.id === item);
+  const options = {};
+  c.options.forEach((o) => { options[o.key] = optVal(rid, item, o); });
+  return act(btn, () => api('/api/proc/start', { robot: rid, item, options }), `${robotName(rid)} ${c.name} 시작`)
+    .then((r) => { if (r) openLog(rid, item); return r; });
+}
+$('ln-robots').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.lnStart) { const [rid, item] = b.dataset.lnStart.split('|'); lnStart(rid, item, b); }
+  if (b.dataset.lnStop) { const [rid, item] = b.dataset.lnStop.split('|'); act(b, () => api('/api/proc/stop', { robot: rid, item }), '정지 신호를 보냈습니다'); }
+  if (b.dataset.lnLog) { const [rid, item] = b.dataset.lnLog.split('|'); openLog(rid, item); }
+  if (b.dataset.lnStoprobot) act(b, () => api('/api/proc/stop_all', { robot: b.dataset.lnStoprobot }), (n) => `${robotName(b.dataset.lnStoprobot)}: ${n}개 정지`);
+});
+$('ln-sim-all').onclick = async (e) => { for (const r of S.robots) await lnStart(r.id, 'sim', e.target); };
+$('ln-nav-all').onclick = async (e) => { for (const r of S.robots) await lnStart(r.id, 'nav2', e.target); };
+$('ln-stop-all').onclick = (e) => { if (confirmInline(e.target, '한 번 더 누르면 모두 정지')) act(e.target, () => api('/api/proc/stop_all', {}), (n) => `${n}개 프로세스 정지`); };
+function openLog(rid, item) {
+  lnLog = { robot: rid, item, seq: 0 };
+  lnSig = '';
+  const c = S.catalog.find((x) => x.id === item);
+  $('ln-log-title').textContent = `${robotName(rid)} · ${c ? c.name : item}`;
+  $('ln-log').innerHTML = '';
+  pollLog();
+}
+function logClass(line) {
+  if (/\[대시보드\]/.test(line)) return 'd';
+  if (/ERROR|FATAL|Traceback|Error:|에러|실패/.test(line)) return 'e';
+  if (/WARN/.test(line)) return 'w';
+  return '';
+}
+let logBusy = false;
+async function pollLog() {
+  if (!lnLog || logBusy || currentPage() !== 'launch') return;
+  logBusy = true;
+  try {
+    const q = `/api/proc/log?robot=${encodeURIComponent(lnLog.robot)}&item=${encodeURIComponent(lnLog.item)}&after=${lnLog.seq}`;
+    const d = await (await fetch(q)).json();
+    const el = $('ln-log');
+    if (d.reset) el.innerHTML = '';
+    if (d.lines.length) {
+      const frag = document.createDocumentFragment();
+      d.lines.forEach((l) => { const div = document.createElement('div'); div.textContent = l; div.className = logClass(l); frag.appendChild(div); });
+      el.appendChild(frag);
+      while (el.childNodes.length > 3000) el.removeChild(el.firstChild);
+      if ($('ln-follow').checked) el.scrollTop = el.scrollHeight;
+    }
+    lnLog.seq = d.seq;
+    $('ln-log-cmd').textContent = d.status ? d.status.cmd + '   → ' + d.status.log_path : '—';
+  } catch (e) { /* server restarting */ }
+  finally { logBusy = false; }
+}
+setInterval(pollLog, 700);
+
 // ------------------------------------------------------------------ odometry
 let paramsShown = null;
 bindSeg('od-kind', (v) => { $('od-straight-form').hidden = v !== 'straight'; $('od-rotate-form').hidden = v !== 'rotate'; });
@@ -431,9 +552,9 @@ $('thumbs').addEventListener('click', (e) => {
   act(b, () => rapi('/api/camera/delete', { index: Number(b.dataset.cdel) }));
 });
 // two-click confirm without a modal dialog
-function confirmInline(btn) {
+function confirmInline(btn, text = '한 번 더 누르면 삭제') {
   if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; return true; }
-  btn.dataset.label = btn.textContent; btn.dataset.armed = '1'; btn.textContent = '한 번 더 누르면 삭제';
+  btn.dataset.label = btn.textContent; btn.dataset.armed = '1'; btn.textContent = text;
   setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 3000);
   return false;
 }

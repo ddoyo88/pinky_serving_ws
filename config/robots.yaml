@@ -5,16 +5,22 @@
 # wheel_separation 파라미터를 없앴기 때문에(코드에 고정) 로봇별 캘리브레이션을 넣을 수 없습니다.
 # 로봇(라즈베리파이)에서는:  export ROS_DOMAIN_ID=<domain_id>  후 bringup.
 # namespace 방식으로 바꾸려면 domain_id 를 같게 하고 namespace 에 '/pinky1' 처럼 넣으면 됩니다.
+#
+# start_pose: 시뮬 시작 위치이자 Nav2(AMCL) 초기 위치 (config/poses.yaml 이름)
+# ssh: 대시보드 실행 탭의 '실물 bringup' 이 접속할 곳 (예: pinky@192.168.0.11). 비밀번호 없이 키로
+#      접속되어야 함 (ssh-copy-id). 비워 두면 명령만 보여 줌.
 robots:
   - id: serving1
     name: 서빙 1
     domain_id: 11
     namespace: ''
     color: '#ff5fa2'
-    sim_spawn: waiting        # cafe_sim_two 시작 위치 (poses.yaml 이름)
+    start_pose: waiting
+    ssh: ''
   - id: serving2
     name: 서빙 2
     domain_id: 12
     namespace: ''
     color: '#4fb3ff'
-    sim_spawn: loop_west_hi
+    start_pose: loop_west_hi
+    ssh: ''

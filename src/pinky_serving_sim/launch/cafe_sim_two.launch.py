@@ -37,14 +37,14 @@ def robots_groups(context):
         if robot.get('namespace'):
             raise RuntimeError(f"{robot['id']}: cafe_sim_two supports domain_id split only (namespace '')")
         print(f"[cafe_sim_two] {robot['name']} ({robot['id']}): ROS_DOMAIN_ID={robot['domain_id']} "
-              f"spawn={robot.get('sim_spawn', 'waiting')}")
+              f"spawn={robot.get('start_pose', 'waiting')}")
         groups.append(GroupAction(scoped=True, actions=[
             SetEnvironmentVariable('ROS_DOMAIN_ID', str(robot['domain_id'])),
             SetEnvironmentVariable('PINKY_MODEL_DIR', str(Path.home() / '.cache/pinky_mujoco' / robot['id'])),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(PKG / 'launch' / 'cafe_sim.launch.py')),
                 launch_arguments={
-                    'spawn': robot.get('sim_spawn', 'waiting'),
+                    'spawn': robot.get('start_pose', 'waiting'),
                     'nav': cfg('nav'), 'rviz': cfg('rviz'), 'viewer': cfg('viewer'),
                     'camera': cfg('camera'), 'use_gpu': cfg('use_gpu'),
                 }.items()),

@@ -156,6 +156,10 @@ class RobotNode(Node):
     def rate(self, key):
         return self.rates.setdefault(key, Rate())
 
+    def topic_alive(self, key, max_age=1.5):
+        age = self.rate(key).age()
+        return age is not None and age < max_age
+
     def load_saved(self):
         if self._saved is None:
             try:
