@@ -53,7 +53,7 @@ def view_params(corners, cols, rows, size):
     hull = cv2.convexHull(pts)
     area = cv2.contourArea(hull)
     up_left, up_right = pts[0], pts[cols - 1]
-    down_right, down_left = pts[-1], pts[-cols]
+    down_right = pts[-1]
 
     def angle(a, b, c):
         ab, cb = a - b, c - b

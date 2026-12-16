@@ -1,4 +1,9 @@
-"""ROS 2 side of the dashboard: topic health, calibration trials, camera, IMU.
+"""ROS 2 side of the dashboard, one node per robot: topic health, calibration trials, camera, IMU.
+
+Each robot node lives in its own rclpy Context, so robots can be split by
+ROS_DOMAIN_ID (default here: the pinned pinky_pro bringup has no namespace
+support) or by namespace (pinky_pro dev/multi style), or both. Topic names are
+relative, so they resolve inside the robot's namespace.
 
 All public methods are called from HTTP threads; the executor runs in its own
 thread. self.lock guards shared state.
@@ -12,7 +17,6 @@ import time
 
 import cv2
 import numpy as np
-import rclpy
 import yaml
 from geometry_msgs.msg import PoseStamped, Twist
 from nav_msgs.msg import Odometry
@@ -60,9 +64,11 @@ class Rate:
         return time.monotonic() - self.times[-1] if self.times else None
 
 
-class DashboardNode(Node):
-    def __init__(self, data_dir):
-        super().__init__('pinky_dashboard')
+class RobotNode(Node):
+    def __init__(self, robot, data_dir, context):
+        super().__init__(f'pinky_dashboard_{robot["id"]}', namespace=robot.get('namespace') or '',
+                         context=context)
+        self.robot = robot
         self.lock = threading.RLock()
         self.data_dir = data_dir
         self.calib_file = os.path.join(data_dir, 'pinky_calibration.yaml')
@@ -72,7 +78,8 @@ class DashboardNode(Node):
 
         self.rates = {}
         self.log = collections.deque(maxlen=200)
-        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
+        self._saved = None
 
         # robot state
         self.odom = None            # (x, y, yaw)
@@ -115,27 +122,30 @@ class DashboardNode(Node):
         self.imu_result = saved.get('imu')
 
         self.subs = {}
+        topics = robot.get('topics') or {}
         self.topics = {
-            'odom': '/odom', 'scan': '/scan', 'ground_truth': '/ground_truth',
-            'battery': '/battery/voltage',
-            'camera': '/camera/image_raw', 'imu': '/imu_raw',
+            'odom': 'odom', 'scan': 'scan', 'ground_truth': 'ground_truth',
+            'battery': 'battery/voltage', 'camera': 'camera/image_raw', 'imu': 'imu_raw',
         }
-        self.subs['odom'] = self.create_subscription(Odometry, '/odom', self.on_odom, 20)
+        self.topics.update(topics)
+        self.subs['odom'] = self.create_subscription(Odometry, self.topics['odom'], self.on_odom, 20)
         self.subs['scan'] = self.create_subscription(
-            LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+            LaserScan, self.topics['scan'], self.on_scan, qos_profile_sensor_data)
         self.subs['ground_truth'] = self.create_subscription(
-            PoseStamped, '/ground_truth', self.on_gt, 20)
+            PoseStamped, self.topics['ground_truth'], self.on_gt, 20)
         self.subs['battery'] = self.create_subscription(
-            Float32, '/battery/voltage', self.on_battery, 10)
+            Float32, self.topics['battery'], self.on_battery, 10)
         self.set_camera_topic(self.topics['camera'])
         self.set_imu_topic(self.topics['imu'])
 
-        self.param_client = self.create_client(GetParameters, '/pinky_bringup/get_parameters')
+        self.param_client = self.create_client(GetParameters, 'pinky_bringup/get_parameters')
         self.timer = self.create_timer(1.0 / CONTROL_HZ, self.control_tick)
         self.detect_thread = threading.Thread(target=self.detect_loop, daemon=True)
         self.detect_thread.start()
         threading.Thread(target=self.load_captures, daemon=True).start()
-        self.note('대시보드 시작, 데이터 폴더 ' + data_dir)
+        where = f'ROS_DOMAIN_ID {robot["domain_id"]}' + (f', namespace {self.get_namespace()}'
+                                                          if self.get_namespace() != '/' else '')
+        self.note(f'{robot["name"]} 연결 ({where}), 데이터 폴더 {data_dir}')
 
     # ---------------------------------------------------------------- utils
     def note(self, text, level='info'):
@@ -147,20 +157,23 @@ class DashboardNode(Node):
         return self.rates.setdefault(key, Rate())
 
     def load_saved(self):
-        try:
-            with open(self.calib_file) as f:
-                return yaml.safe_load(f) or {}
-        except FileNotFoundError:
-            return {}
+        if self._saved is None:
+            try:
+                with open(self.calib_file) as f:
+                    self._saved = yaml.safe_load(f) or {}
+            except FileNotFoundError:
+                self._saved = {}
+        return self._saved
 
     def write_saved(self, section, value):
         with self.lock:
-            data = self.load_saved()
+            data = dict(self.load_saved())
             data[section] = value
             os.makedirs(self.data_dir, exist_ok=True)
             with open(self.calib_file, 'w') as f:
-                f.write('# Pinky Pro 캘리브레이션 결과 (pinky_dashboard가 씀)\n')
+                f.write(f'# {self.robot["name"]} ({self.robot["id"]}) Pinky Pro 캘리브레이션 결과 (pinky_dashboard가 씀)\n')
                 yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+            self._saved = data
         return self.calib_file
 
     # ---------------------------------------------------------------- callbacks
@@ -263,14 +276,14 @@ class DashboardNode(Node):
                 self.finish_trial('aborted', '비상 정지')
         for _ in range(3):
             self.publish_cmd(0.0, 0.0)
-        self.note('비상 정지: /cmd_vel 0 발행', 'warn')
+        self.note('비상 정지: cmd_vel 0 발행', 'warn')
 
     def start_trial(self, kind, target, direction, speed):
         with self.lock:
             if self.trial and self.trial['state'] in ('running', 'settling'):
                 raise RuntimeError('이미 시험이 진행 중입니다')
             if self.odom is None or (self.rate('odom').age() or 99) > ODOM_STALE_S:
-                raise RuntimeError('/odom 이 들어오지 않습니다 (로봇 또는 시뮬을 먼저 켜세요)')
+                raise RuntimeError(f'{self.robot["name"]}: {self.resolve_topic_name(self.topics["odom"])} 이 들어오지 않습니다 (로봇 또는 시뮬을 먼저 켜세요)')
             if kind not in ('straight', 'rotate'):
                 raise ValueError(kind)
             target_si = float(target) if kind == 'straight' else math.radians(float(target))
@@ -394,7 +407,7 @@ class DashboardNode(Node):
 
     def read_robot_params(self, timeout=2.0):
         if not self.param_client.wait_for_service(timeout_sec=timeout):
-            raise RuntimeError('/pinky_bringup 노드가 없습니다 (실물 bringup이 켜져 있어야 함)')
+            raise RuntimeError(f'{self.robot["name"]}: pinky_bringup 노드가 없습니다 (실물 bringup이 켜져 있어야 함)')
         req = GetParameters.Request(names=['wheel_radius', 'wheel_separation'])
         future = self.param_client.call_async(req)
         end = time.monotonic() + timeout
@@ -426,18 +439,22 @@ class DashboardNode(Node):
                 'wheel_separation': round(s['wheel_separation']['std'], 7) if s['wheel_separation'] else None,
             },
             'updated': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'launch': ('ros2 launch pinky_bringup bringup_robot.launch.xml '
-                       f'wheel_radius:={prop["wheel_radius"]:.6f} '
-                       f'wheel_separation:={prop["wheel_separation"]:.6f}'),
+            'launch': self.bringup_command(prop),
         }
         path = self.write_saved('odometry', value)
         self.note(f'오도메트리 저장: r={value["wheel_radius"]}, sep={value["wheel_separation"]} → {path}')
         return value
 
+    def bringup_command(self, params):
+        """Command to run on this robot's Raspberry Pi so bringup uses the calibrated values."""
+        return (f'ROS_DOMAIN_ID={self.robot["domain_id"]} ros2 launch pinky_bringup bringup_robot.launch.xml '
+                f'wheel_radius:={params["wheel_radius"]:.6f} '
+                f'wheel_separation:={params["wheel_separation"]:.6f}')
+
     # ---------------------------------------------------------------- camera
     def detect_loop(self):
         seen = -1
-        while rclpy.ok():
+        while self.context.ok():
             time.sleep(0.15)
             with self.lock:
                 frame, seq, board = self.frame, self.frame_seq, dict(self.board)
@@ -492,7 +509,7 @@ class DashboardNode(Node):
         with self.lock:
             frame = None if self.frame is None else self.frame.copy()
         if frame is None:
-            raise RuntimeError(f'{self.topics["camera"]} 영상이 없습니다')
+            raise RuntimeError(f'{self.resolve_topic_name(self.topics["camera"])} 영상이 없습니다')
         name = os.path.join(self.img_dir, time.strftime('%Y%m%d_%H%M%S_') + f'{len(self.samples) + 1:02d}.png')
         sample = self.add_sample(frame, name, 'live')
         if sample is None:
@@ -608,7 +625,7 @@ class DashboardNode(Node):
     def sample_imu(self, seconds):
         with self.lock:
             if (self.rate('imu').age() or 99) > 1.0:
-                raise RuntimeError(f'{self.topics["imu"]} 가 들어오지 않습니다')
+                raise RuntimeError(f'{self.resolve_topic_name(self.topics["imu"])} 가 들어오지 않습니다')
             self.imu_sampling = []
         try:
             time.sleep(float(seconds))
@@ -640,10 +657,16 @@ class DashboardNode(Node):
             topics = {}
             for key, name in self.topics.items():
                 r = self.rates.get(key)
-                topics[key] = {'name': name, 'hz': round(r.hz(), 1) if r else 0.0,
+                topics[key] = {'name': self.resolve_topic_name(name), 'hz': round(r.hz(), 1) if r else 0.0,
                                'age': round(r.age(), 2) if r and r.age() is not None else None}
             trials = [public_trial(t) for t in self.trials]
+            alive = topics['odom']['age'] is not None and topics['odom']['age'] < 1.5
+            summary = odo.summarize(self.trials, self.params['wheel_radius'], self.params['wheel_separation'])
             return {
+                'id': self.robot['id'], 'name': self.robot['name'], 'color': self.robot.get('color'),
+                'domain_id': self.robot['domain_id'], 'namespace': self.get_namespace(),
+                'alive': alive,
+                'busy': bool(self.trial and self.trial['state'] in ('running', 'settling')),
                 'time': time.time(),
                 'topics': topics,
                 'odom': self.odom, 'odom_twist': self.odom_twist, 'gt': self.gt,
@@ -653,9 +676,9 @@ class DashboardNode(Node):
                     'params': self.params, 'params_source': self.params_source,
                     'trials': trials,
                     'active': public_trial(self.trial) if self.trial else None,
-                    'summary': odo.summarize(self.trials, self.params['wheel_radius'],
-                                             self.params['wheel_separation']),
+                    'summary': summary,
                     'saved': self.load_saved().get('odometry'),
+                    'command': self.bringup_command(summary['proposed']),
                 },
                 'camera': {
                     'board': self.board,

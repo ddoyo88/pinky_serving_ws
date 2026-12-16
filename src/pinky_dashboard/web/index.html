@@ -19,6 +19,8 @@
     <a data-page="command"><span class="ico">⌘</span>명령</a>
     <a data-page="calib" class="active"><span class="ico">◈</span>캘리브레이션</a>
   </nav>
+  <div class="side-sec">로봇</div>
+  <div id="side-robots" class="side-robots"></div>
   <div class="side-foot">
     <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">연결 중…</span></div>
     <div class="muted small" id="calib-file"></div>
@@ -28,18 +30,13 @@
 <main>
   <header class="top">
     <h1 id="page-title">캘리브레이션</h1>
-    <div class="chips" id="topic-chips"></div>
-    <button class="estop" id="estop" title="모든 시험 중단, /cmd_vel 0 발행 (단축키: Space)">비상 정지</button>
+    <div class="pills" id="robot-pills"></div>
+    <button class="estop" id="estop" title="두 로봇 모두 시험 중단, cmd_vel 0 발행 (단축키: Space)">전체 비상 정지</button>
   </header>
 
   <!-- ============================== 개요 -->
   <section class="page" id="page-overview" hidden>
-    <div class="grid g3">
-      <div class="card"><h3>토픽 상태</h3><table class="tbl" id="ov-topics"></table></div>
-      <div class="card"><h3>로봇</h3><dl class="kv" id="ov-robot"></dl></div>
-      <div class="card"><h3>저장된 캘리브레이션</h3><dl class="kv" id="ov-calib"></dl></div>
-    </div>
-    <div class="card"><h3>이벤트 로그</h3><div class="log" id="ov-log"></div></div>
+    <div class="grid g2" id="ov-robots"></div>
   </section>
 
   <!-- ============================== 준비 중 페이지 -->
@@ -47,7 +44,8 @@
     <div class="card soon"><h3>실행 (다음 단계)</h3>
       <p>여기서 버튼 하나로 띄우고 끄게 됩니다. 지금은 터미널에서 실행하세요.</p>
       <ul><li>시뮬레이션: <code>ros2 launch pinky_serving_sim cafe_sim.launch.py</code></li>
-      <li>실물 bringup (캘리브레이션 값 적용): <code id="launch-cmd">ros2 launch pinky_bringup bringup_robot.launch.xml</code></li>
+      <li>시뮬레이션 2대 (서빙 1 · 서빙 2, 로봇마다 ROS_DOMAIN_ID): <code>ros2 launch pinky_serving_sim cafe_sim_two.launch.py</code></li>
+      <li>실물 bringup (로봇마다 라즈베리파이에서, 캘리브레이션 값 적용):<div id="launch-cmds"></div></li>
       <li>Nav2 · SLAM · 서빙 투어</li></ul></div>
   </section>
   <section class="page" id="page-monitor" hidden>
@@ -61,6 +59,7 @@
 
   <!-- ============================== 캘리브레이션 -->
   <section class="page" id="page-calib">
+    <div class="robot-switch" id="robot-switch"></div>
     <div class="tabs" id="calib-tabs">
       <button data-tab="odom" class="active">오도메트리 <small>바퀴 반지름 · 간격</small></button>
       <button data-tab="camera">카메라 <small>체커보드 내부 파라미터</small></button>
@@ -76,7 +75,7 @@
           <li><b>직진 시험</b>: 1 m 앞으로, 1 m 뒤로를 번갈아 2–3번. 로봇이 odom으로 1 m를 재고 멈추면 줄자로 실제 이동 거리를 mm로 넣습니다.</li>
           <li><b>회전 시험</b>: 2바퀴(720°) 왼쪽, 오른쪽 각 1–2번. 멈춘 방향이 시작 방향보다 더 돌았으면 +, 덜 돌았으면 − 로 각도 오차를 넣습니다.</li>
           <li>시뮬에서는 <code>/ground_truth</code>, IMU가 있으면 IMU 회전각이 자동으로 실측값이 됩니다 (직접 넣으면 그 값이 우선).</li>
-          <li>결과 저장 → 실물 bringup을 아래 명령으로 다시 띄웁니다 (pinky_bringup은 시작할 때만 파라미터를 읽음).</li>
+          <li>결과 저장 → 그 로봇의 bringup을 아래 명령으로 다시 띄웁니다 (pinky_bringup은 시작할 때만 파라미터를 읽음). 서빙 1·2 각각 따로 합니다.</li>
         </ol>
         <p class="muted">계산: r<sub>new</sub> = r · 실측거리 / odom거리, sep<sub>new</sub> = sep · (r<sub>new</sub>/r) · odom각 / 실측각 — 반지름 보정분을 빼고 간격을 구하므로 시험 순서는 상관없습니다.</p>
       </details>
@@ -91,7 +90,7 @@
             <button id="od-read" class="ghost">로봇에서 읽기</button>
             <button id="od-default" class="ghost">기본값</button>
           </div>
-          <p class="muted small">지금 로봇(bringup)이 쓰고 있는 값이어야 합니다. 기본값 27.0 / 96.1 mm (pinky_params.yaml).</p>
+          <p class="muted small">이 로봇의 bringup이 지금 쓰고 있는 값이어야 합니다. 두 로봇은 따로 보정합니다. 기본값 27.0 / 96.1 mm (pinky_params.yaml).</p>
         </div>
 
         <div class="card">
@@ -226,7 +225,7 @@
       </div>
     </div>
 
-    <div class="card logcard"><h3>로그</h3><div class="log" id="calib-log"></div></div>
+    <div class="card logcard"><h3>로그 <span class="tag" id="log-robot"></span></h3><div class="log" id="calib-log"></div></div>
   </section>
 </main>
 <div id="toast"></div>

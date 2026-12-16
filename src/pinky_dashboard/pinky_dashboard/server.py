@@ -1,7 +1,9 @@
-"""Pinky dashboard web server: one page for launch, monitoring, commands and calibration.
+"""Pinky dashboard web server: one page for launch, monitoring, commands and calibration
+of every serving robot listed in config/robots.yaml (서빙 1, 서빙 2).
 
 Standard library only (http.server): JSON API, Server-Sent Events for live state,
-multipart MJPEG for the camera.
+multipart MJPEG for the camera. Each robot gets its own rclpy Context (its own
+ROS_DOMAIN_ID) and executor thread.
 
     ros2 run pinky_dashboard dashboard            # http://localhost:8080
 """
@@ -11,6 +13,7 @@ import math
 import mimetypes
 import os
 import pathlib
+import signal
 import threading
 import time
 import traceback
@@ -18,12 +21,82 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import rclpy
+import yaml
+from rclpy.context import Context
 from rclpy.executors import MultiThreadedExecutor
+from rclpy.signals import SignalHandlerOptions
 
-from .ros_node import DashboardNode
+from .ros_node import RobotNode
 
-NODE = None
+FLEET = None
 WEB_DIR = None
+
+
+class Fleet:
+    """One RobotNode per robot, each in its own Context (domain) with its own executor."""
+
+    def __init__(self, robots, data_dir, ros_args):
+        ids = [r['id'] for r in robots]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f'robot id가 겹칩니다: {ids}')
+        self.order = ids
+        self.nodes, self.contexts, self.executors = {}, [], []
+        for robot in robots:
+            robot.setdefault('domain_id', int(os.environ.get('ROS_DOMAIN_ID', 0)))
+            context = Context()
+            # our own SIGINT/SIGTERM handler stops the HTTP server (rclpy's would leave it running)
+            rclpy.init(args=ros_args, context=context, domain_id=int(robot['domain_id']),
+                       signal_handler_options=SignalHandlerOptions.NO)
+            node = RobotNode(robot, os.path.join(data_dir, robot['id']), context)
+            executor = MultiThreadedExecutor(num_threads=4, context=context)
+            executor.add_node(node)
+            threading.Thread(target=executor.spin, daemon=True, name=robot['id']).start()
+            self.nodes[robot['id']] = node
+            self.contexts.append(context)
+            self.executors.append(executor)
+
+    def get(self, robot_id):
+        if robot_id not in self.nodes:
+            raise KeyError(f'로봇 {robot_id!r} 없음 (config/robots.yaml: {", ".join(self.order)})')
+        return self.nodes[robot_id]
+
+    def ok(self):
+        return any(c.ok() for c in self.contexts)
+
+    def snapshot(self, detail=None):
+        """All robots; trial paths only for the robot shown in detail (or all when None)."""
+        robots = []
+        for rid in self.order:
+            snap = self.nodes[rid].snapshot()
+            if detail and rid != detail:
+                for t in snap['odometry']['trials']:
+                    t['path'] = t['gt_path'] = []
+                if snap['odometry']['active']:
+                    snap['odometry']['active']['path'] = snap['odometry']['active']['gt_path'] = []
+            robots.append(snap)
+        return {'time': time.time(), 'robots': robots}
+
+    def estop(self, robot_id=None):
+        for rid in ([robot_id] if robot_id else self.order):
+            self.get(rid).estop()
+
+    def shutdown(self):
+        for node in self.nodes.values():
+            node.publish_cmd(0.0, 0.0)
+        for executor in self.executors:
+            executor.shutdown()
+        for node in self.nodes.values():
+            node.destroy_node()
+        for context in self.contexts:
+            rclpy.try_shutdown(context=context)
+
+
+def load_robots(path):
+    with open(path) as f:
+        robots = (yaml.safe_load(f) or {}).get('robots') or []
+    if not robots:
+        raise SystemExit(f'{path}: robots 목록이 비어 있습니다')
+    return robots
 
 
 def find_paths():
@@ -36,7 +109,7 @@ def find_paths():
         here = pathlib.Path(__file__).resolve().parent
         web = here.parent / 'web'
         ws = here.parents[3]
-    return web, ws / 'calibration'
+    return web, ws / 'calibration', ws / 'config' / 'robots.yaml'
 
 
 def json_default(o):
@@ -80,16 +153,16 @@ class Handler(BaseHTTPRequestHandler):
         q = dict(urllib.parse.parse_qsl(url.query))
         try:
             if url.path == '/api/events':
-                return self.events()
+                return self.events(q.get('detail'))
             if url.path == '/api/state':
-                return self.send(200, NODE.snapshot())
+                return self.send(200, FLEET.snapshot())
             if url.path == '/api/camera/stream':
-                return self.mjpeg(int(q.get('w', 960)))
+                return self.mjpeg(FLEET.get(q.get('robot', '')), int(q.get('w', 960)))
             if url.path == '/api/camera/snapshot':
-                jpg = NODE.preview_jpeg(int(q.get('w', 960)))
+                jpg = FLEET.get(q.get('robot', '')).preview_jpeg(int(q.get('w', 960)))
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
             if url.path == '/api/camera/thumb':
-                jpg = NODE.thumb(int(q['i']))
+                jpg = FLEET.get(q.get('robot', '')).thumb(int(q['i']))
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'missing'})
             return self.static(url.path)
         except (BrokenPipeError, ConnectionResetError):
@@ -109,32 +182,32 @@ class Handler(BaseHTTPRequestHandler):
             ctype += '; charset=utf-8'
         self.send(200, file.read_bytes(), ctype)
 
-    def events(self):
+    def events(self, detail):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Connection', 'keep-alive')
         self.end_headers()
-        while rclpy.ok():
-            data = json.dumps(NODE.snapshot(), default=json_default, ensure_ascii=False)
+        while FLEET.ok():
+            data = json.dumps(FLEET.snapshot(detail), default=json_default, ensure_ascii=False)
             self.wfile.write(f'data: {data}\n\n'.encode())
             self.wfile.flush()
             time.sleep(0.2)
 
-    def mjpeg(self, width):
+    def mjpeg(self, node, width):
         boundary = 'pinkyframe'
         self.send_response(200)
         self.send_header('Content-Type', f'multipart/x-mixed-replace; boundary={boundary}')
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
         last = -1
-        while rclpy.ok():
-            seq = NODE.frame_seq
+        while node.context.ok():
+            seq = node.frame_seq
             if seq == last:
                 time.sleep(0.03)
                 continue
             last = seq
-            jpg = NODE.preview_jpeg(width)
+            jpg = node.preview_jpeg(width)
             if jpg is None:
                 time.sleep(0.2)
                 continue
@@ -158,79 +231,80 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         try:
             b = self.body()
+            if url.path == '/api/estop':      # no robot -> every robot
+                return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
             route = ROUTES.get(url.path)
             if route is None:
                 return self.send(404, {'error': f'unknown {url.path}'})
-            result = route(b)
+            result = route(FLEET.get(b.get('robot', '')), b)
             self.send(200, {'ok': True, 'result': result})
         except Exception as error:
             self.fail(error)
 
 
-def _undistort(b):
-    if b.get('on') and NODE.undistort is None:
+def _undistort(node, b):
+    if b.get('on') and node.undistort is None:
         raise RuntimeError('캘리브레이션 결과가 없습니다')
-    NODE.undistort_on = bool(b.get('on'))
-    return NODE.undistort_on
+    node.undistort_on = bool(b.get('on'))
+    return node.undistort_on
 
 
+# every route gets (robot node, body); body['robot'] picks the robot
 ROUTES = {
-    '/api/estop': lambda b: NODE.estop(),
-    '/api/odom/trial': lambda b: NODE.start_trial(
+    '/api/odom/trial': lambda n, b: n.start_trial(
         b['kind'], float(b['target']), int(b.get('direction', 1)), float(b['speed'])),
-    '/api/odom/manual': lambda b: NODE.set_manual(b['id'], b.get('value')),
-    '/api/odom/delete': lambda b: NODE.delete_trial(b['id']),
-    '/api/odom/clear': lambda b: [NODE.delete_trial(t['id']) for t in list(NODE.trials)
-                                  if t['state'] not in ('running', 'settling')],
-    '/api/odom/params': lambda b: NODE.set_params(b['wheel_radius'], b['wheel_separation'],
+    '/api/odom/manual': lambda n, b: n.set_manual(b['id'], b.get('value')),
+    '/api/odom/delete': lambda n, b: n.delete_trial(b['id']),
+    '/api/odom/clear': lambda n, b: [n.delete_trial(t['id']) for t in list(n.trials)
+                                     if t['state'] not in ('running', 'settling')],
+    '/api/odom/params': lambda n, b: n.set_params(b['wheel_radius'], b['wheel_separation'],
                                                   b.get('source', '직접 입력')),
-    '/api/odom/read_params': lambda b: NODE.read_robot_params(),
-    '/api/odom/save': lambda b: NODE.save_odom(),
-    '/api/camera/topic': lambda b: NODE.set_camera_topic(b['topic']),
-    '/api/camera/board': lambda b: NODE.set_board(b['cols'], b['rows'], b['square_mm']),
-    '/api/camera/capture': lambda b: NODE.capture(),
-    '/api/camera/load_dir': lambda b: NODE.load_dir(b['path']),
-    '/api/camera/delete': lambda b: NODE.delete_sample(b['index']),
-    '/api/camera/clear': lambda b: NODE.clear_samples(),
-    '/api/camera/calibrate': lambda b: NODE.calibrate_camera(),
-    '/api/camera/save': lambda b: NODE.save_camera(),
+    '/api/odom/read_params': lambda n, b: n.read_robot_params(),
+    '/api/odom/save': lambda n, b: n.save_odom(),
+    '/api/camera/topic': lambda n, b: n.set_camera_topic(b['topic']),
+    '/api/camera/board': lambda n, b: n.set_board(b['cols'], b['rows'], b['square_mm']),
+    '/api/camera/capture': lambda n, b: n.capture(),
+    '/api/camera/load_dir': lambda n, b: n.load_dir(b['path']),
+    '/api/camera/delete': lambda n, b: n.delete_sample(b['index']),
+    '/api/camera/clear': lambda n, b: n.clear_samples(),
+    '/api/camera/calibrate': lambda n, b: n.calibrate_camera(),
+    '/api/camera/save': lambda n, b: n.save_camera(),
     '/api/camera/undistort': _undistort,
-    '/api/imu/topic': lambda b: NODE.set_imu_topic(b['topic']),
-    '/api/imu/sample': lambda b: NODE.sample_imu(float(b.get('seconds', 10))),
-    '/api/imu/save': lambda b: NODE.save_imu(),
+    '/api/imu/topic': lambda n, b: n.set_imu_topic(b['topic']),
+    '/api/imu/sample': lambda n, b: n.sample_imu(float(b.get('seconds', 10))),
+    '/api/imu/save': lambda n, b: n.save_imu(),
 }
 
 
 def main(args=None):
-    global NODE, WEB_DIR
-    web, data = find_paths()
+    global FLEET, WEB_DIR
+    web, data, robots_file = find_paths()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--data-dir', default=os.environ.get('PINKY_DASHBOARD_DATA', str(data)))
+    parser.add_argument('--robots', default=str(robots_file), help='robot list (config/robots.yaml)')
     parser.add_argument('--web-dir', default=str(web))
     opts, ros_args = parser.parse_known_args(args)
     WEB_DIR = pathlib.Path(opts.web_dir)
 
-    rclpy.init(args=ros_args)
-    NODE = DashboardNode(opts.data_dir)
-    executor = MultiThreadedExecutor(num_threads=4)
-    executor.add_node(NODE)
-    threading.Thread(target=executor.spin, daemon=True).start()
-
+    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args)
     server = ThreadingHTTPServer((opts.host, opts.port), Handler)
     server.daemon_threads = True
-    NODE.note(f'웹 대시보드: http://localhost:{opts.port}')
+
+    def stop(signum, frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    for node in FLEET.nodes.values():
+        node.note(f'웹 대시보드: http://localhost:{opts.port}')
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        NODE.publish_cmd(0.0, 0.0)
         server.server_close()
-        executor.shutdown()
-        NODE.destroy_node()
-        rclpy.try_shutdown()
+        FLEET.shutdown()
 
 
 if __name__ == '__main__':

@@ -19,4 +19,4 @@ rosbag2_*/
 *.onnx
 
 # 대시보드 캘리브레이션 캡처 사진 (결과 yaml은 커밋)
-calibration/camera/images/
+calibration/*/camera/images/

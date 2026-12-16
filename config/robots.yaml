@@ -1,0 +1,20 @@
+# 핑키 서빙 로봇 목록 — pinky_dashboard, 2대 시뮬 launch(cafe_sim_two.launch.py)가 읽음.
+#
+# 로봇마다 ROS_DOMAIN_ID를 나눕니다. pinky_pro @ b1600c3 의 bringup 은 namespace 를 지원하지 않고
+# (odom·base_footprint TF 이름이 겹침), dev/multi 브랜치는 namespace 를 지원하지만 wheel_radius·
+# wheel_separation 파라미터를 없앴기 때문에(코드에 고정) 로봇별 캘리브레이션을 넣을 수 없습니다.
+# 로봇(라즈베리파이)에서는:  export ROS_DOMAIN_ID=<domain_id>  후 bringup.
+# namespace 방식으로 바꾸려면 domain_id 를 같게 하고 namespace 에 '/pinky1' 처럼 넣으면 됩니다.
+robots:
+  - id: serving1
+    name: 서빙 1
+    domain_id: 11
+    namespace: ''
+    color: '#ff5fa2'
+    sim_spawn: waiting        # cafe_sim_two 시작 위치 (poses.yaml 이름)
+  - id: serving2
+    name: 서빙 2
+    domain_id: 12
+    namespace: ''
+    color: '#4fb3ff'
+    sim_spawn: loop_west_hi
