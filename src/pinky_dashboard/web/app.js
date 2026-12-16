@@ -52,6 +52,10 @@ function show(page, tab) {
     document.querySelectorAll('#calib-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + tab; });
   }
+  const wasMonitor = document.body.dataset.page === 'monitor';
+  document.body.dataset.page = page;
+  if (ES && wasMonitor !== (page === 'monitor')) connect();     // 관제 needs the heavy map data
+  updateMonitorStreams();
   history.replaceState(null, '', '#' + page + '/' + (page === 'calib' ? (tab || currentTab()) : '-') + (SEL ? '/' + SEL : ''));
   updateStream();
 }
@@ -64,7 +68,7 @@ $('calib-tabs').addEventListener('click', (e) => { const b = e.target.closest('b
 let ES = null;
 function connect() {
   if (ES) ES.close();
-  ES = new EventSource('/api/events' + (SEL ? '?detail=' + encodeURIComponent(SEL) : ''));
+  ES = new EventSource('/api/events?view=' + currentPage() + (SEL ? '&detail=' + encodeURIComponent(SEL) : ''));
   ES.onmessage = (e) => { lastMsg = Date.now(); S = JSON.parse(e.data); render(S); };
   ES.onerror = () => { ES.close(); ES = null; setTimeout(connect, 1500); };
 }
@@ -134,6 +138,7 @@ function render(s) {
   renderLog(R.log);
   if (currentPage() === 'overview') renderOverview(s);
   if (currentPage() === 'launch') renderLaunch(s);
+  if (currentPage() === 'monitor') renderMonitor(s);
   if (currentPage() === 'calib') {
     const tab = currentTab();
     if (tab === 'odom') renderOdom(R);
@@ -184,6 +189,211 @@ function renderOverview(s) {
       <div class="sect"><h3>로그</h3><div class="log">${log}</div></div></div>`;
   }).join('');
 }
+// ------------------------------------------------------------------ 관제 (monitor)
+let MAP = null, mapImg = null;
+const layers = { scan: true, plan: true, trail: true, gt: true, poses: false };
+const NAV_LABEL = { idle: '대기', navigating: '이동 중', succeeded: '도착', aborted: '실패', canceled: '취소됨', canceling: '취소 중' };
+const SRC_LABEL = { amcl: 'AMCL', ground_truth: '시뮬 실제 위치', odom: 'odom (시작 위치 기준)' };
+const NEAR_WARN = 0.6, NEAR_BAD = 0.45;      // m between robot centres (turning diameter with tray ≈ 0.43)
+
+async function loadMap() {
+  try {
+    MAP = await (await fetch('/api/map')).json();
+    if (MAP.error) { MAP = null; return; }
+    $('map-src').textContent = MAP.source;
+    const img = new Image();
+    img.src = '/api/map.png';
+    await img.decode();
+    // recolour for the dark theme: free -> panel, occupied -> light, unknown -> darker
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const v = d.data[i];
+      const rgb = v > 230 ? [26, 34, 48] : v < 100 ? [196, 206, 220] : [12, 16, 22];
+      d.data[i] = rgb[0]; d.data[i + 1] = rgb[1]; d.data[i + 2] = rgb[2];
+    }
+    x.putImageData(d, 0, 0);
+    mapImg = c;
+  } catch (e) { MAP = null; }
+}
+$('map-tools').addEventListener('change', (e) => { const k = e.target.dataset.layer; if (k) { layers[k] = e.target.checked; if (S) drawMap(S); } });
+
+function mapView() {
+  const cv = $('map');
+  const res = MAP.resolution, W = MAP.width * res, H = MAP.height * res;
+  // fit both the card width and the visible height (header + strip + card title ≈ 260 px)
+  const cssW = cv.clientWidth, pad = 14;
+  const maxH = Math.max(320, window.innerHeight - 260);
+  const k = Math.min((cssW - 2 * pad) / W, (maxH - 2 * pad) / H);
+  const cssH = H * k + 2 * pad;
+  const left = (cssW - W * k) / 2;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.height = cssH + 'px';
+  }
+  const ox = MAP.origin[0], oy = MAP.origin[1];
+  return {
+    k, dpr, cssW, cssH,
+    X: (x) => left + (x - ox) * k,
+    Y: (y) => pad + (oy + H - y) * k,
+    inv: (px, py) => [ox + (px - left) / k, oy + H - (py - pad) / k],
+  };
+}
+function drawMap(s) {
+  if (!MAP || !mapImg) return;
+  const v = mapView(), cv = $('map'), ctx = cv.getContext('2d');
+  ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+  ctx.clearRect(0, 0, v.cssW, v.cssH);
+  ctx.imageSmoothingEnabled = false;
+  const res = MAP.resolution;
+  ctx.drawImage(mapImg, v.X(MAP.origin[0]), v.Y(MAP.origin[1] + MAP.height * res), MAP.width * res * v.k, MAP.height * res * v.k);
+  // zones and tables
+  MAP.zones.forEach((z) => {
+    const [x0, y0, x1, y1] = z.rect;
+    ctx.fillStyle = z.color + '33'; ctx.strokeStyle = z.color + 'aa'; ctx.lineWidth = 1;
+    ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    ctx.fillStyle = z.color; ctx.font = '600 11px system-ui';
+    ctx.fillText(z.name === 'pickup' ? '픽업' : z.name === 'waiting' ? '대기' : z.name, v.X(x0) + 4, v.Y(y1) + 13);
+  });
+  ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  if (layers.poses) {
+    ctx.font = '10px system-ui';
+    Object.entries(MAP.poses).forEach(([n, p]) => {
+      ctx.fillStyle = '#8592a6'; ctx.beginPath(); ctx.arc(v.X(p.x), v.Y(p.y), 2.5, 0, 7); ctx.fill();
+      ctx.fillText(n.replace('serve_', ''), v.X(p.x) + 4, v.Y(p.y) - 4);
+    });
+  }
+  s.robots.forEach((r) => drawRobotLayers(ctx, v, r, 'under'));
+  s.robots.forEach((r) => drawRobotLayers(ctx, v, r, 'over'));
+}
+function poly(ctx, v, pose, pts) {
+  const c = Math.cos(pose[2]), sn = Math.sin(pose[2]);
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const wx = pose[0] + c * x - sn * y, wy = pose[1] + sn * x + c * y;
+    i ? ctx.lineTo(v.X(wx), v.Y(wy)) : ctx.moveTo(v.X(wx), v.Y(wy));
+  });
+  ctx.closePath();
+}
+function drawRobotLayers(ctx, v, r, pass) {
+  const m = r.monitor, col = r.color || '#ff5fa2';
+  const pose = m.pose;
+  const fp = MAP.footprint || [[0.04, 0.077], [0.04, -0.077], [-0.2, -0.077], [-0.2, 0.077]];
+  if (pass === 'under') {
+    if (layers.trail && m.trail && m.trail.length > 1) {
+      ctx.strokeStyle = col + '66'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.beginPath();
+      m.trail.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke();
+    }
+    if (layers.scan && m.scan_pts) {
+      ctx.fillStyle = col + 'cc';
+      m.scan_pts.forEach(([x, y]) => ctx.fillRect(v.X(x) - 1, v.Y(y) - 1, 2, 2));
+    }
+    const active = m.nav.state === 'navigating';
+    if (layers.plan && m.plan && m.plan.length > 1 && active) {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath();
+      m.plan.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const g = m.nav.goal;
+    if (g && (active || m.nav.state === 'succeeded')) {
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(v.X(g[0]), v.Y(g[1]), 7, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(v.X(g[0]), v.Y(g[1]));
+      ctx.lineTo(v.X(g[0] + 0.1 * Math.cos(g[2])), v.Y(g[1] + 0.1 * Math.sin(g[2]))); ctx.stroke();
+    }
+    return;
+  }
+  // ground-truth ghost (sim) when the drawn pose is an estimate
+  if (layers.gt && r.gt && pose && pose[3] !== 'ground_truth' && r.topics.ground_truth.age !== null && r.topics.ground_truth.age < 1.5) {
+    ctx.strokeStyle = col + 'aa'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]);
+    poly(ctx, v, r.gt, fp); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (!pose) return;
+  poly(ctx, v, pose, fp);
+  ctx.fillStyle = col + (r.alive ? '55' : '22'); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+  // heading
+  ctx.beginPath(); ctx.moveTo(v.X(pose[0]), v.Y(pose[1]));
+  ctx.lineTo(v.X(pose[0] + 0.13 * Math.cos(pose[2])), v.Y(pose[1] + 0.13 * Math.sin(pose[2])));
+  ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(v.X(pose[0]), v.Y(pose[1]), 3, 0, 7); ctx.fill();
+  // label
+  ctx.font = '700 12px system-ui';
+  const label = r.name + (r.alive ? '' : ' (끊김)');
+  const tw = ctx.measureText(label).width;
+  const lx = v.X(pose[0]) - tw / 2 - 6, ly = v.Y(pose[1]) - 34;
+  ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(lx, ly, tw + 12, 18, 6); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(label, lx + 6, ly + 13);
+}
+$('map').addEventListener('mousemove', (e) => {
+  if (!MAP) return;
+  const rect = $('map').getBoundingClientRect();
+  const [x, y] = mapView().inv(e.clientX - rect.left, e.clientY - rect.top);
+  $('map-coord').textContent = `x ${x.toFixed(3)}  y ${y.toFixed(3)} m`;
+});
+$('map').addEventListener('mouseleave', () => { $('map-coord').textContent = ''; });
+
+function updateMonitorStreams() {
+  const on = currentPage() === 'monitor';
+  document.querySelectorAll('[data-mcam]').forEach((img) => {
+    const want = on ? `/api/camera/stream?robot=${encodeURIComponent(img.dataset.mcam)}&w=360` : '';
+    if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
+  });
+}
+let monSig = '';
+function renderMonitor(s) {
+  drawMap(s);
+  // strip: one line per robot + robot-to-robot distance
+  const items = s.robots.map((r) => {
+    const n = r.monitor.nav;
+    const st = r.alive ? n.state : 'offline';
+    const extra = n.state === 'navigating' && n.distance !== null ? ` · 남은 <b>${fmt(n.distance, 2)} m</b>${n.eta ? ` · 약 <b>${fmt(n.eta, 0)} s</b>` : ''}` : '';
+    return `<div class="item" style="--c:${r.color}"><b>${esc(r.name)}</b>
+      <span class="navst ${r.alive ? n.state : 'aborted'}">${r.alive ? NAV_LABEL[n.state] || n.state : '연결 안 됨'}</span>${extra}</div>`;
+  });
+  const d = s.fleet.min_distance;
+  if (d !== null && d !== undefined) {
+    const cls = d < NEAR_BAD ? 'bad' : d < NEAR_WARN ? 'warn' : '';
+    items.push(`<div class="item ${cls}">두 로봇 거리 <b>${fmt(d, 2)} m</b>${cls === 'bad' ? ' — 너무 가까움' : cls === 'warn' ? ' — 가까움' : ''}</div>`);
+  }
+  $('mon-strip').innerHTML = items.join('');
+
+  // side cards: rebuild skeleton only when robots change (keeps camera streams alive)
+  const sig = s.robots.map((r) => r.id).join(',');
+  if (sig !== monSig) {
+    monSig = sig;
+    $('mon-side').innerHTML = s.robots.map((r) => `<div class="card mon-robot robot-card" style="--c:${r.color}" id="mon-${r.id}">
+      <h2><span class="dot" data-m="dot"></span>${esc(r.name)} <span class="tag">domain ${r.domain_id}</span></h2>
+      <div class="nav" data-m="nav"></div><dl class="kv" data-m="kv"></dl>
+      <div class="task" data-m="task"></div>
+      <div class="cam"><img data-mcam="${r.id}" alt=""><span data-m="nocam">영상 없음</span></div></div>`).join('');
+    updateMonitorStreams();
+  }
+  s.robots.forEach((r) => {
+    const card = $('mon-' + r.id); if (!card) return;
+    const q = (k) => card.querySelector(`[data-m="${k}"]`);
+    const m = r.monitor, n = m.nav, p = m.pose;
+    q('dot').className = 'dot ' + robotStatus(r)[0];
+    q('nav').innerHTML = `<span class="navst ${n.state}">${NAV_LABEL[n.state] || n.state}</span>
+      ${n.state === 'navigating' ? `<span class="muted small">남은 ${fmt(n.distance, 2)} m · ${fmt(n.eta, 0)} s · 복구 ${n.recoveries}회</span>` : `<span class="muted small">${new Date(n.since * 1000).toLocaleTimeString()}부터</span>`}`;
+    const le = m.loc_error;
+    q('kv').innerHTML = `
+      <dt>위치</dt><dd>${p ? `${fmt(p[0], 3)}, ${fmt(p[1], 3)} m · ${fmt(deg(p[2]), 0)}°` : '—'}</dd>
+      <dt>기준</dt><dd>${p ? SRC_LABEL[p[3]] : '—'}${m.amcl ? ` · σ ${fmt(m.amcl.std * 100, 1)} cm` : ''}</dd>
+      ${le ? `<dt>추정 오차</dt><dd class="${le.pos < 0.05 ? 'err-ok' : le.pos < 0.1 ? 'err-mid' : 'err-bad'}">${fmt(le.pos * 1000, 0)} mm · ${fmt(deg(le.yaw), 1)}°</dd>` : ''}
+      <dt>속도</dt><dd>${fmt(r.odom_twist[0], 2)} m/s · ${fmt(r.odom_twist[1], 2)} rad/s</dd>
+      <dt>명령</dt><dd>${fmt(m.cmd[0], 2)} m/s · ${fmt(m.cmd[1], 2)} rad/s</dd>
+      <dt>배터리</dt><dd>${r.battery !== null ? fmt(r.battery, 2) + ' V' : '—'}</dd>
+      <dt>최근접 장애물</dt><dd>${r.scan && r.scan.min !== null ? fmt(r.scan.min, 2) + ' m' : '—'}</dd>`;
+    const tour = r.procs.serve_tour;
+    q('task').textContent = tour && tour.state === 'running' ? '서빙 투어: ' + (tour.last || '') : tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}` : '진행 중인 작업 없음';
+    q('nocam').hidden = r.topics.camera.age !== null && r.topics.camera.age < 1.5;
+  });
+}
+
 // ------------------------------------------------------------------ 실행 (launch)
 const lnOpts = {};               // robot -> item -> option values (kept across re-renders)
 let lnSig = '', lnLog = null;    // lnLog: { robot, item, seq }
@@ -632,7 +842,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ------------------------------------------------------------------ start
+loadMap();
 const [p0, t0, r0] = (location.hash.slice(1) || 'calib/odom').split('/');
 SEL = r0 || null;
 show(TITLES[p0] ? p0 : 'calib', t0 && t0 !== '-' ? t0 : undefined);
 connect();
+window.addEventListener('resize', () => { if (S && currentPage() === 'monitor') drawMap(S); });

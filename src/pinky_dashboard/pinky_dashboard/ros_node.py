@@ -17,9 +17,12 @@ import time
 
 import cv2
 import numpy as np
+import tf2_ros
 import yaml
-from geometry_msgs.msg import PoseStamped, Twist
-from nav_msgs.msg import Odometry
+from action_msgs.msg import GoalStatus, GoalStatusArray
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.srv import GetParameters
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -30,6 +33,13 @@ from . import calib_camera as cam
 from . import calib_imu
 from . import calib_odom as odo
 
+NAV_STATE = {GoalStatus.STATUS_ACCEPTED: 'navigating', GoalStatus.STATUS_EXECUTING: 'navigating',
+             GoalStatus.STATUS_CANCELING: 'canceling', GoalStatus.STATUS_SUCCEEDED: 'succeeded',
+             GoalStatus.STATUS_CANCELED: 'canceled', GoalStatus.STATUS_ABORTED: 'aborted'}
+NAV_TEXT = {'navigating': '이동 시작', 'succeeded': '목표 도착', 'canceled': '목표 취소',
+            'aborted': '목표 실패 (Nav2 중단)', 'canceling': '취소 중'}
+ODOM_RESET_S = 2.0          # odom gap longer than this: the robot/sim restarted, drop the map correction
+
 SETTLE_S = 1.0
 ODOM_STALE_S = 0.5
 CONTROL_HZ = 30.0
@@ -37,6 +47,17 @@ CONTROL_HZ = 30.0
 
 def yaw_of(q):
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def compose(a, b):
+    """Planar pose a ⊕ b (b expressed in a's frame)."""
+    c, s_ = math.cos(a[2]), math.sin(a[2])
+    return (a[0] + c * b[0] - s_ * b[1], a[1] + s_ * b[0] + c * b[1], odo.wrap(a[2] + b[2]))
+
+
+def inverse(a):
+    c, s_ = math.cos(a[2]), math.sin(a[2])
+    return (-c * a[0] - s_ * a[1], s_ * a[0] - c * a[1], -a[2])
 
 
 class Rate:
@@ -135,6 +156,30 @@ class RobotNode(Node):
             PoseStamped, self.topics['ground_truth'], self.on_gt, 20)
         self.subs['battery'] = self.create_subscription(
             Float32, self.topics['battery'], self.on_battery, 10)
+
+        # 관제: Nav2 state, map-frame pose, plan, lidar in map frame
+        self.start_pose = None          # (x, y, yaw) from poses.yaml, set by the fleet
+        self.map_from_odom = None       # AMCL correction (map -> odom)
+        self.amcl = None
+        self.plan = []
+        self.trail = collections.deque(maxlen=600)
+        self.nav = {'state': 'idle', 'since': time.time(), 'distance': None, 'eta': None,
+                    'recoveries': 0, 'nav_time': None, 'goal': None}
+        self.cmd = (0.0, 0.0)
+        self.scan_msg = None
+        self.lidar_offset = None
+        self.odom_wall = None
+        self.create_subscription(PoseWithCovarianceStamped, 'amcl_pose', self.on_amcl, 10)
+        self.create_subscription(Path, 'plan', self.on_plan, 10)
+        self.create_subscription(GoalStatusArray, 'navigate_to_pose/_action/status', self.on_nav_status, 10)
+        self.create_subscription(NavigateToPose.Impl.FeedbackMessage, 'navigate_to_pose/_action/feedback',
+                                 self.on_nav_feedback, 10)
+        self.create_subscription(Twist, 'cmd_vel', self.on_cmd, 10)
+        self.tf_buffer = tf2_ros.Buffer()
+        try:        # only the static lidar mount is needed
+            self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self, static_only=True)
+        except TypeError:
+            self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
         self.set_camera_topic(self.topics['camera'])
         self.set_imu_topic(self.topics['imu'])
 
@@ -184,9 +229,17 @@ class RobotNode(Node):
     def on_odom(self, msg):
         p = msg.pose.pose
         with self.lock:
+            now = time.monotonic()
+            if self.odom_wall is not None and now - self.odom_wall > ODOM_RESET_S:
+                self.map_from_odom, self.amcl = None, None     # odom restarted from zero
+                self.trail.clear()
+            self.odom_wall = now
             self.rate('odom').tick()
             self.odom = (p.position.x, p.position.y, yaw_of(p.orientation))
             self.odom_twist = (msg.twist.twist.linear.x, msg.twist.twist.angular.z)
+            mp = self.map_pose()
+            if mp and (not self.trail or math.hypot(self.trail[-1][0] - mp[0], self.trail[-1][1] - mp[1]) > 0.02):
+                self.trail.append((round(mp[0], 3), round(mp[1], 3)))
             if self.trial and self.trial['state'] == 'running':
                 path = self.trial['path']
                 if not path or math.hypot(path[-1][0] - self.odom[0], path[-1][1] - self.odom[1]) > 0.005 \
@@ -208,10 +261,94 @@ class RobotNode(Node):
 
     def on_scan(self, msg):
         with self.lock:
+            self.scan_msg = msg
             self.rate('scan').tick()
             r = np.asarray(msg.ranges, dtype=float)
             valid = r[np.isfinite(r) & (r > msg.range_min)]
             self.scan_summary = {'n': int(len(r)), 'min': float(valid.min()) if len(valid) else None}
+
+    def on_amcl(self, msg):
+        p = msg.pose.pose
+        pose = (p.position.x, p.position.y, yaw_of(p.orientation))
+        cov = msg.pose.covariance
+        with self.lock:
+            self.rate('amcl').tick()
+            if self.odom is not None:
+                self.map_from_odom = compose(pose, inverse(self.odom))
+            self.amcl = {'pose': pose, 'std': math.sqrt(max(cov[0], 0) + max(cov[7], 0)),
+                         'yaw_std': math.sqrt(max(cov[35], 0))}
+
+    def on_plan(self, msg):
+        pts = [(ps.pose.position.x, ps.pose.position.y) for ps in msg.poses]
+        if len(pts) > 200:
+            step = len(pts) / 200
+            pts = [pts[int(i * step)] for i in range(200)] + [pts[-1]]
+        with self.lock:
+            self.plan = [(round(x, 3), round(y, 3)) for x, y in pts]
+            if msg.poses:
+                g = msg.poses[-1].pose
+                self.nav['goal'] = (g.position.x, g.position.y, yaw_of(g.orientation))
+
+    def on_nav_status(self, msg):
+        if not msg.status_list:
+            return
+        latest = max(msg.status_list, key=lambda s: (s.goal_info.stamp.sec, s.goal_info.stamp.nanosec))
+        state = NAV_STATE.get(latest.status, 'idle')
+        with self.lock:
+            if state == self.nav['state']:
+                return
+            self.nav.update(state=state, since=time.time())
+            if state != 'navigating':
+                self.nav.update(distance=None, eta=None)
+        level = 'warn' if state in ('aborted',) else 'info'
+        self.note(f'Nav2: {NAV_TEXT.get(state, state)}', level)
+
+    def on_nav_feedback(self, msg):
+        f = msg.feedback
+        with self.lock:
+            self.nav.update(distance=float(f.distance_remaining),
+                            eta=f.estimated_time_remaining.sec + f.estimated_time_remaining.nanosec * 1e-9,
+                            nav_time=f.navigation_time.sec + f.navigation_time.nanosec * 1e-9,
+                            recoveries=int(f.number_of_recoveries))
+
+    def on_cmd(self, msg):
+        with self.lock:
+            self.rate('cmd_vel').tick()
+            self.cmd = (msg.linear.x, msg.angular.z)
+
+    def map_pose(self):
+        """Best robot pose on the cafe map: AMCL (corrected odom) > ground truth (sim) > start pose + odom."""
+        if self.odom is not None and self.map_from_odom is not None:
+            return compose(self.map_from_odom, self.odom) + ('amcl',)
+        if self.gt is not None and self.topic_alive('ground_truth'):
+            return self.gt + ('ground_truth',)
+        if self.odom is not None and self.start_pose is not None:
+            return compose(self.start_pose, self.odom) + ('odom',)
+        return None
+
+    def scan_points(self, pose):
+        """Lidar hits in the map frame (every 2nd beam), using the static base -> lidar mount."""
+        msg = self.scan_msg
+        if msg is None or pose is None or not self.topic_alive('scan'):
+            return []
+        if self.lidar_offset is None:
+            for base in ('base_footprint', 'base_link'):
+                try:
+                    t = self.tf_buffer.lookup_transform(base, msg.header.frame_id, rclpy_time_zero())
+                    tr, q = t.transform.translation, t.transform.rotation
+                    self.lidar_offset = (tr.x, tr.y, yaw_of(q))
+                    break
+                except Exception:
+                    continue
+        off = self.lidar_offset or (0.0, 0.0, 0.0)
+        r = np.asarray(msg.ranges, dtype=float)[::2]
+        a = msg.angle_min + np.arange(len(r)) * msg.angle_increment * 2
+        ok = np.isfinite(r) & (r > msg.range_min) & (r < min(msg.range_max, 4.0))
+        r, a = r[ok], a[ok]
+        lidar = compose(pose[:3], off)
+        ang = lidar[2] + a
+        xs, ys = lidar[0] + r * np.cos(ang), lidar[1] + r * np.sin(ang)
+        return np.round(np.stack([xs, ys], axis=1), 3).tolist()
 
     def on_battery(self, msg):
         with self.lock:
@@ -656,7 +793,22 @@ class RobotNode(Node):
         return path
 
     # ---------------------------------------------------------------- snapshot for the UI
-    def snapshot(self):
+    def monitor(self, full):
+        """관제 data; full adds trail, plan and lidar points."""
+        mp = self.map_pose()
+        out = {'pose': mp, 'nav': dict(self.nav), 'cmd': self.cmd,
+               'amcl': self.amcl and {'std': self.amcl['std'], 'yaw_std': self.amcl['yaw_std']},
+               'loc_error': None}
+        if mp and mp[3] == 'amcl' and self.gt is not None and self.topic_alive('ground_truth'):
+            out['loc_error'] = {'pos': math.hypot(mp[0] - self.gt[0], mp[1] - self.gt[1]),
+                                'yaw': abs(odo.wrap(mp[2] - self.gt[2]))}
+        if full:
+            out['plan'] = self.plan
+            out['trail'] = list(self.trail)
+            out['scan_pts'] = self.scan_points(mp)
+        return out
+
+    def snapshot(self, monitor=False):
         with self.lock:
             topics = {}
             for key, name in self.topics.items():
@@ -701,7 +853,13 @@ class RobotNode(Node):
                     'result': self.imu_result,
                 },
                 'calib_file': self.calib_file,
+                'monitor': self.monitor(monitor),
             }
+
+
+def rclpy_time_zero():
+    from rclpy.time import Time
+    return Time()
 
 
 def public_trial(t):

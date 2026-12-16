@@ -26,6 +26,7 @@ from rclpy.context import Context
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.signals import SignalHandlerOptions
 
+from . import cafe_map
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 
@@ -56,6 +57,16 @@ class Fleet:
             self.contexts.append(context)
             self.executors.append(executor)
         self.procs = ProcessManager(self, str(ws_dir))
+        try:
+            self.map = cafe_map.load()
+        except Exception as error:      # the page still works without the map
+            self.map = None
+            print(f'[pinky_dashboard] 카페 지도 없음: {error}')
+        poses = self.map['info']['poses'] if self.map else {}
+        for node in self.nodes.values():
+            p = poses.get(node.robot.get('start_pose', 'waiting'))
+            if p:
+                node.start_pose = (p['x'], p['y'], p['yaw'])
 
     def get(self, robot_id):
         if robot_id not in self.nodes:
@@ -65,11 +76,12 @@ class Fleet:
     def ok(self):
         return any(c.ok() for c in self.contexts)
 
-    def snapshot(self, detail=None):
-        """All robots; trial paths only for the robot shown in detail (or all when None)."""
+    def snapshot(self, detail=None, view=None):
+        """All robots; trial paths only for the robot shown in detail (or all when None),
+        map trail / plan / lidar only for the 관제 view."""
         robots = []
         for rid in self.order:
-            snap = self.nodes[rid].snapshot()
+            snap = self.nodes[rid].snapshot(monitor=view == 'monitor')
             if detail and rid != detail:
                 for t in snap['odometry']['trials']:
                     t['path'] = t['gt_path'] = []
@@ -77,7 +89,18 @@ class Fleet:
                     snap['odometry']['active']['path'] = snap['odometry']['active']['gt_path'] = []
             snap['procs'] = self.procs.snapshot(rid)
             robots.append(snap)
-        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG}
+        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': self.fleet_state(robots)}
+
+    @staticmethod
+    def fleet_state(robots):
+        """Distances between robots on the map (same cafe in reality, even if the sims are separate)."""
+        pairs = []
+        for i, a in enumerate(robots):
+            for b in robots[i + 1:]:
+                pa, pb = a['monitor']['pose'], b['monitor']['pose']
+                if pa and pb:
+                    pairs.append({'a': a['id'], 'b': b['id'], 'distance': math.hypot(pa[0] - pb[0], pa[1] - pb[1])})
+        return {'pairs': pairs, 'min_distance': min((p['distance'] for p in pairs), default=None)}
 
     def estop(self, robot_id=None):
         for rid in ([robot_id] if robot_id else self.order):
@@ -159,7 +182,11 @@ class Handler(BaseHTTPRequestHandler):
         q = dict(urllib.parse.parse_qsl(url.query))
         try:
             if url.path == '/api/events':
-                return self.events(q.get('detail'))
+                return self.events(q.get('detail'), q.get('view'))
+            if url.path == '/api/map':
+                return self.send(200, FLEET.map['info'] if FLEET.map else {'error': 'no map'})
+            if url.path == '/api/map.png':
+                return self.send(200, FLEET.map['png'], 'image/png') if FLEET.map else self.send(404, {'error': 'no map'})
             if url.path == '/api/state':
                 return self.send(200, FLEET.snapshot())
             if url.path == '/api/camera/stream':
@@ -190,14 +217,14 @@ class Handler(BaseHTTPRequestHandler):
             ctype += '; charset=utf-8'
         self.send(200, file.read_bytes(), ctype)
 
-    def events(self, detail):
+    def events(self, detail, view):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Connection', 'keep-alive')
         self.end_headers()
         while FLEET.ok():
-            data = json.dumps(FLEET.snapshot(detail), default=json_default, ensure_ascii=False)
+            data = json.dumps(FLEET.snapshot(detail, view), default=json_default, ensure_ascii=False)
             self.wfile.write(f'data: {data}\n\n'.encode())
             self.wfile.flush()
             time.sleep(0.2)

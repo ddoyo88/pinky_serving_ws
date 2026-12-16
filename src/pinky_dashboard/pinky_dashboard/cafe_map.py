@@ -1,0 +1,51 @@
+"""Cafe map for the 관제 tab: Nav2 map image + layout (tables, zones) + named poses + footprint.
+
+Everything comes from pinky_serving_sim's installed files (generated from cafe_layout.yaml),
+so the page always matches the map Nav2 uses.
+"""
+import os
+from pathlib import Path
+
+import cv2
+import yaml
+
+
+def load(share=None):
+    if share is None:
+        from ament_index_python.packages import get_package_share_directory
+        share = get_package_share_directory('pinky_serving_sim')
+    share = Path(share)
+    meta = yaml.safe_load((share / 'maps' / 'cafe.yaml').read_text())
+    image = cv2.imread(str(share / 'maps' / meta['image']), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise RuntimeError(f'지도 이미지를 못 읽음: {share / "maps" / meta["image"]}')
+    if meta.get('negate'):
+        image = 255 - image
+    ok, png = cv2.imencode('.png', image)
+
+    layout = yaml.safe_load((share / 'config' / 'cafe_layout.yaml').read_text())
+    tsize = [v / 1000 for v in layout['furniture']['table']['size'][:2]]
+    tables = [{'name': n, 'x': t['center'][0] / 1000, 'y': t['center'][1] / 1000, 'w': tsize[0], 'h': tsize[1]}
+              for n, t in layout['tables'].items()]
+    zones = [{'name': n, 'rect': [v / 1000 for v in z['rect']],
+              'color': '#%02x%02x%02x' % tuple(int(c * 255) for c in z['color'])}
+             for n, z in layout.get('zones', {}).items()]
+    poses = yaml.safe_load((share / 'config' / 'poses.yaml').read_text())['poses']
+
+    params = yaml.safe_load((share / 'params' / 'cafe_nav2_params.yaml').read_text())
+    fp = params['local_costmap']['local_costmap']['ros__parameters'].get('footprint')
+    footprint = yaml.safe_load(fp) if isinstance(fp, str) else fp
+
+    return {
+        'png': png.tobytes() if ok else b'',
+        'info': {
+            'resolution': float(meta['resolution']),
+            'origin': [float(v) for v in meta['origin'][:2]],
+            'width': int(image.shape[1]), 'height': int(image.shape[0]),
+            'field': [v / 1000 for v in layout['field']['size']],
+            'tables': tables, 'zones': zones,
+            'poses': {n: {'x': p['x'], 'y': p['y'], 'yaw': p['yaw']} for n, p in poses.items()},
+            'footprint': footprint,
+            'source': os.fspath(share / 'maps' / 'cafe.yaml'),
+        },
+    }

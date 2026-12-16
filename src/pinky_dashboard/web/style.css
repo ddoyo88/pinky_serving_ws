@@ -247,3 +247,35 @@ nav a.active { box-shadow: inset 3px 0 0 var(--robot); }
 .console { background: #070a0f; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0 0;
            height: 340px; overflow: auto; font: 12px/1.45 var(--mono); color: #c9d3e0; white-space: pre-wrap; word-break: break-all; }
 .console .w { color: var(--warn); } .console .e { color: var(--bad); } .console .d { color: var(--accent-2); }
+
+/* ---------- 관제 탭 */
+.mon-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.mon-strip .item { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--line));
+                   border-radius: 10px; padding: 8px 14px; display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.mon-strip .item b { font-variant-numeric: tabular-nums; }
+.mon-strip .item.warn { border-color: rgba(245,185,66,.6); }
+.mon-strip .item.bad { border-color: rgba(255,90,90,.7); background: rgba(255,90,90,.08); }
+.mon-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+@media (max-width: 1200px) { .mon-grid { grid-template-columns: 1fr; } }
+.map-tools { margin-left: auto; display: flex; gap: 12px; font-weight: 400; font-size: 12px; flex-wrap: wrap; }
+.map-tools label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+.map-wrap { position: relative; }
+#map { width: 100%; background: #0a0e14; border-radius: 8px; border: 1px solid var(--line); cursor: crosshair; }
+.map-coord { position: absolute; right: 10px; bottom: 10px; font: 12px var(--mono); color: var(--muted);
+             background: rgba(10,14,20,.8); padding: 3px 8px; border-radius: 6px; pointer-events: none; }
+.map-legend { margin-top: 8px; }
+.mon-side { display: flex; flex-direction: column; gap: 14px; }
+.mon-robot h2 { margin: 0 0 10px; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+.mon-robot .nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.navst { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line); }
+.navst.navigating { color: var(--gt); border-color: rgba(79,179,255,.5); }
+.navst.succeeded { color: var(--ok); border-color: rgba(60,207,145,.5); }
+.navst.aborted { color: var(--bad); border-color: rgba(255,90,90,.6); }
+.navst.canceled, .navst.canceling { color: var(--warn); border-color: rgba(245,185,66,.5); }
+.navst.idle { color: var(--muted); }
+.mon-robot .cam { margin-top: 10px; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; position: relative; }
+.mon-robot .cam img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mon-robot .cam span { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.mon-robot .task { margin-top: 8px; font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-mini { height: 5px; background: var(--bg); border-radius: 99px; overflow: hidden; flex: 1; min-width: 60px; }
+.bar-mini div { height: 100%; background: var(--c); }
