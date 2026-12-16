@@ -170,9 +170,6 @@ def loop_routes(out, c, table_x, chair_out):
     for k, (y0, y1) in edges.items():
         out.lanes[f'aisle_{k}'] = [round(v, 3) for v in (west_face, y0, fw, y1)]
     out.lanes['passage'] = [round(v, 3) for v in (mid_east, aisles['lo'], fw, aisles['hi'])]
-    for k in ('lo', 'hi'):
-        out.boxes.append(Box(f'zone_turn_{k}', (x, aisles[k], 0.0003), (2 * r, 2 * r, 0.0006),
-                             (0.6, 0.6, 0.6), collide=False, alpha=0.35, kind='cylinder'))
 
 
 def yield_pockets(out, c, x, aisles, rows, r, pad):
@@ -186,12 +183,16 @@ def yield_pockets(out, c, x, aisles, rows, r, pad):
     fp = footprint(c)
     front, rear = max(p[0] for p in fp), -min(p[0] for p in fp)
     fh = out.field[1]
+    if c['loop'].get('yield_x') is not None:      # pocket x set by hand (east of the corner, nearer the wall)
+        x = mm(c['loop']['yield_x'])
     for k, row, sign in (('hi', rows[2], 1), ('lo', rows[0], -1)):
         table = max((n for n, (tx, ty) in out.tables.items() if ty == row), key=lambda n: out.tables[n][0])
         ay = aisles[k]
         near = ay + sign * (r + pad + rear)                  # tray just outside the corner's turning circle
         far = (fh - pad - front) if sign > 0 else (pad + front)
         y = (near + far) / 2
+        if (y - far) * sign > 0:                   # not enough room: keep the pocket inside the walls
+            y = far
         name = f'yield_{table}'
         out.poses[name] = (x, y, sign * math.pi / 2)
         y0, y1 = (y - rear, y + front) if sign > 0 else (y - front, y + rear)     # footprint, along y

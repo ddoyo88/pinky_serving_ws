@@ -11,7 +11,7 @@ poses:
     y: 0.849
     yaw: 0.0
   serve_T2:
-    x: 1.378
+    x: 1.303
     y: 0.849
     yaw: 0.0
   serve_T3:
@@ -19,7 +19,7 @@ poses:
     y: 0.351
     yaw: 0.0
   serve_T4:
-    x: 1.378
+    x: 1.303
     y: 0.351
     yaw: 0.0
   serve_T5:
@@ -27,15 +27,15 @@ poses:
     y: 0.389
     yaw: 0.0
   serve_T6:
-    x: 1.378
+    x: 1.303
     y: 0.389
     yaw: 0.0
   loop_east_lo:
-    x: 1.544
+    x: 1.507
     y: 0.37
     yaw: 1.571
   loop_east_hi:
-    x: 1.544
+    x: 1.507
     y: 0.83
     yaw: -1.571
   loop_west_lo:
@@ -51,7 +51,7 @@ poses:
     y: 0.849
     yaw: 0.0
   clear_T2:
-    x: 1.544
+    x: 1.507
     y: 0.849
     yaw: 0.0
   clear_T3:
@@ -59,7 +59,7 @@ poses:
     y: 0.351
     yaw: 0.0
   clear_T4:
-    x: 1.544
+    x: 1.507
     y: 0.351
     yaw: 0.0
   clear_T5:
@@ -67,24 +67,24 @@ poses:
     y: 0.389
     yaw: 0.0
   clear_T6:
-    x: 1.544
+    x: 1.507
     y: 0.389
     yaw: 0.0
   loop_corner_lo:
-    x: 1.544
+    x: 1.507
     y: 0.37
     yaw: 3.142
   loop_corner_hi:
-    x: 1.544
+    x: 1.507
     y: 0.83
     yaw: 3.142
   yield_T2:
-    x: 1.544
-    y: 1.201
+    x: 1.65
+    y: 1.128
     yaw: 1.571
   yield_T4:
-    x: 1.544
-    y: -0.001
+    x: 1.65
+    y: 0.072
     yaw: -1.571
   waiting_1:
     x: 0.218
@@ -133,27 +133,27 @@ yield:
   yield_T2:
     table: T2
     entry:
-    - 1.544
+    - 1.65
     - 0.83
-    back: 0.371
+    back: 0.298
     margin: 0.073
     rect:
-    - 1.467
-    - 1.001
-    - 1.621
-    - 1.243
+    - 1.573
+    - 0.928
+    - 1.727
+    - 1.17
   yield_T4:
     table: T4
     entry:
-    - 1.544
+    - 1.65
     - 0.37
-    back: 0.371
+    back: 0.298
     margin: 0.073
     rect:
-    - 1.467
-    - -0.043
-    - 1.621
-    - 0.199
+    - 1.573
+    - 0.03
+    - 1.727
+    - 0.272
 lanes:
   aisle_lo:
   - 0.451
@@ -166,7 +166,7 @@ lanes:
   - 1.8
   - 0.987
   passage:
-  - 1.425
+  - 1.351
   - 0.37
   - 1.8
   - 0.83

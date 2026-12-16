@@ -148,7 +148,6 @@ def draw_preview(lay, path):
     ax.text(a['base'][0] / 1000, a['base'][1] / 1000 + 0.12, 'Doosan\narm', ha='center', fontsize=8)
     if lay.routes:
         lo, hi = lay.poses['loop_east_lo'], lay.poses['loop_east_hi']
-        ax.text(lo[0], lo[1] - 0.26, f'Ø{turn_diameter(lay.raw) * 1000:.0f}', ha='center', fontsize=8, color='#666')
         for k in ('lo', 'hi'):
             x0, y0, _, y1 = lay.lanes[f'aisle_{k}']
             ax.text(x0, (y0 + y1) / 2 + 0.02, f'aisle {round((y1 - y0) * 1000)}', va='bottom', fontsize=8, color='#555')
