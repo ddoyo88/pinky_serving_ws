@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinky 서빙 관제</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="side">
+  <div class="brand">
+    <div class="brand-mark">P</div>
+    <div><div class="brand-name">PINKY 서빙</div><div class="brand-sub">관제 · 실행 · 캘리브레이션</div></div>
+  </div>
+  <nav id="nav">
+    <a data-page="overview"><span class="ico">◎</span>개요</a>
+    <a data-page="launch"><span class="ico">▶</span>실행</a>
+    <a data-page="monitor"><span class="ico">◉</span>관제</a>
+    <a data-page="command"><span class="ico">⌘</span>명령</a>
+    <a data-page="calib" class="active"><span class="ico">◈</span>캘리브레이션</a>
+  </nav>
+  <div class="side-foot">
+    <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">연결 중…</span></div>
+    <div class="muted small" id="calib-file"></div>
+  </div>
+</aside>
+
+<main>
+  <header class="top">
+    <h1 id="page-title">캘리브레이션</h1>
+    <div class="chips" id="topic-chips"></div>
+    <button class="estop" id="estop" title="모든 시험 중단, /cmd_vel 0 발행 (단축키: Space)">비상 정지</button>
+  </header>
+
+  <!-- ============================== 개요 -->
+  <section class="page" id="page-overview" hidden>
+    <div class="grid g3">
+      <div class="card"><h3>토픽 상태</h3><table class="tbl" id="ov-topics"></table></div>
+      <div class="card"><h3>로봇</h3><dl class="kv" id="ov-robot"></dl></div>
+      <div class="card"><h3>저장된 캘리브레이션</h3><dl class="kv" id="ov-calib"></dl></div>
+    </div>
+    <div class="card"><h3>이벤트 로그</h3><div class="log" id="ov-log"></div></div>
+  </section>
+
+  <!-- ============================== 준비 중 페이지 -->
+  <section class="page" id="page-launch" hidden>
+    <div class="card soon"><h3>실행 (다음 단계)</h3>
+      <p>여기서 버튼 하나로 띄우고 끄게 됩니다. 지금은 터미널에서 실행하세요.</p>
+      <ul><li>시뮬레이션: <code>ros2 launch pinky_serving_sim cafe_sim.launch.py</code></li>
+      <li>실물 bringup (캘리브레이션 값 적용): <code id="launch-cmd">ros2 launch pinky_bringup bringup_robot.launch.xml</code></li>
+      <li>Nav2 · SLAM · 서빙 투어</li></ul></div>
+  </section>
+  <section class="page" id="page-monitor" hidden>
+    <div class="card soon"><h3>관제 (다음 단계)</h3>
+      <p>카페 지도 위 로봇 위치 · 경로 · 라이다 · 카메라 · 배터리 · 서빙 상태.</p></div>
+  </section>
+  <section class="page" id="page-command" hidden>
+    <div class="card soon"><h3>명령 (다음 단계)</h3>
+      <p>테이블 서빙 지시 · 픽업/대기 이동 · 수동 조종 · 목표 취소.</p></div>
+  </section>
+
+  <!-- ============================== 캘리브레이션 -->
+  <section class="page" id="page-calib">
+    <div class="tabs" id="calib-tabs">
+      <button data-tab="odom" class="active">오도메트리 <small>바퀴 반지름 · 간격</small></button>
+      <button data-tab="camera">카메라 <small>체커보드 내부 파라미터</small></button>
+      <button data-tab="imu">IMU <small>BNO055 정지 · 단위 점검</small></button>
+    </div>
+
+    <!-- ---------------- 오도메트리 -->
+    <div class="tab" id="tab-odom">
+      <details class="guide">
+        <summary>절차 — 직진으로 <b>wheel_radius</b>, 제자리 회전으로 <b>wheel_separation</b></summary>
+        <ol>
+          <li>바닥에 시작선과 로봇 방향을 테이프로 표시합니다 (바퀴 축 중심 또는 몸체 앞 끝 기준).</li>
+          <li><b>직진 시험</b>: 1 m 앞으로, 1 m 뒤로를 번갈아 2–3번. 로봇이 odom으로 1 m를 재고 멈추면 줄자로 실제 이동 거리를 mm로 넣습니다.</li>
+          <li><b>회전 시험</b>: 2바퀴(720°) 왼쪽, 오른쪽 각 1–2번. 멈춘 방향이 시작 방향보다 더 돌았으면 +, 덜 돌았으면 − 로 각도 오차를 넣습니다.</li>
+          <li>시뮬에서는 <code>/ground_truth</code>, IMU가 있으면 IMU 회전각이 자동으로 실측값이 됩니다 (직접 넣으면 그 값이 우선).</li>
+          <li>결과 저장 → 실물 bringup을 아래 명령으로 다시 띄웁니다 (pinky_bringup은 시작할 때만 파라미터를 읽음).</li>
+        </ol>
+        <p class="muted">계산: r<sub>new</sub> = r · 실측거리 / odom거리, sep<sub>new</sub> = sep · (r<sub>new</sub>/r) · odom각 / 실측각 — 반지름 보정분을 빼고 간격을 구하므로 시험 순서는 상관없습니다.</p>
+      </details>
+
+      <div class="grid g3">
+        <div class="card">
+          <h3>현재 파라미터 <span class="tag" id="od-src"></span></h3>
+          <label class="field"><span>wheel_radius</span><input id="od-r" type="number" step="0.01"><em>mm</em></label>
+          <label class="field"><span>wheel_separation</span><input id="od-s" type="number" step="0.01"><em>mm</em></label>
+          <div class="row">
+            <button id="od-apply">적용</button>
+            <button id="od-read" class="ghost">로봇에서 읽기</button>
+            <button id="od-default" class="ghost">기본값</button>
+          </div>
+          <p class="muted small">지금 로봇(bringup)이 쓰고 있는 값이어야 합니다. 기본값 27.0 / 96.1 mm (pinky_params.yaml).</p>
+        </div>
+
+        <div class="card">
+          <h3>시험 실행</h3>
+          <div class="seg" id="od-kind"><button data-v="straight" class="active">직진</button><button data-v="rotate">회전</button></div>
+          <div id="od-straight-form">
+            <label class="field"><span>거리</span><input id="od-dist" type="number" value="1.0" step="0.1" min="0.1"><em>m</em></label>
+            <label class="field"><span>속도</span><input id="od-vel" type="number" value="0.10" step="0.01" min="0.02" max="0.25"><em>m/s</em></label>
+            <div class="seg small" id="od-sdir"><button data-v="1" class="active">앞으로</button><button data-v="-1">뒤로</button></div>
+          </div>
+          <div id="od-rotate-form" hidden>
+            <label class="field"><span>회전량</span><input id="od-turns" type="number" value="720" step="90" min="90"><em>°</em></label>
+            <label class="field"><span>각속도</span><input id="od-wel" type="number" value="0.8" step="0.1" min="0.2" max="1.5"><em>rad/s</em></label>
+            <div class="seg small" id="od-rdir"><button data-v="1" class="active">왼쪽 (CCW)</button><button data-v="-1">오른쪽 (CW)</button></div>
+          </div>
+          <button id="od-start" class="primary wide">시험 시작</button>
+          <div class="progress"><div id="od-bar"></div></div>
+          <div class="muted small" id="od-status">대기</div>
+        </div>
+
+        <div class="card">
+          <h3>궤적 <span class="legend"><i class="lg-odom"></i>odom <i class="lg-gt"></i>ground truth</span></h3>
+          <canvas id="od-canvas" width="420" height="300"></canvas>
+          <div class="kv-inline" id="od-live"></div>
+        </div>
+      </div>
+
+      <div class="grid g21">
+        <div class="card">
+          <h3>시험 기록 <button class="ghost tiny" id="od-clear">모두 지우기</button></h3>
+          <table class="tbl" id="od-trials">
+            <thead><tr><th>#</th><th>시험</th><th>odom</th><th>실측</th><th>출처</th><th>오차</th><th>추정값</th><th>직접 입력</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="muted small" id="od-empty">아직 시험이 없습니다.</p>
+        </div>
+        <div class="card result">
+          <h3>결과</h3>
+          <div class="big-pair">
+            <div><div class="lbl">wheel_radius</div><div class="big" id="res-r">—</div><div class="delta" id="res-r-d"></div></div>
+            <div><div class="lbl">wheel_separation</div><div class="big" id="res-s">—</div><div class="delta" id="res-s-d"></div></div>
+          </div>
+          <button id="od-save" class="primary wide">결과 저장</button>
+          <div class="cmd"><code id="od-cmd"></code><button class="ghost tiny" data-copy="od-cmd">복사</button></div>
+          <p class="muted small" id="od-saved"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------------- 카메라 -->
+    <div class="tab" id="tab-camera" hidden>
+      <details class="guide">
+        <summary>절차 — pinky_study 방식: 8×6 내부 코너, 25 mm 체커보드, 10장 이상</summary>
+        <ol>
+          <li><a href="https://raw.githubusercontent.com/MarkHedleyJones/markhedleyjones.github.io/master/media/calibration-checkerboard-collection/Checkerboard-A4-25mm-8x6.pdf" target="_blank">A4 25 mm 8×6 체커보드</a>를 100%로 인쇄해 평평한 판에 붙이고, 한 칸 크기를 자로 재서 넣습니다.</li>
+          <li>보드 전체가 화면에 나오게 하고 초록 코너가 보이면 <b>캡처</b>. 위치(좌우·상하)·거리·기울기를 바꿔가며 찍어 오른쪽 막대를 채웁니다.</li>
+          <li>로봇에서 pinkylib로 찍은 <code>calib_img</code> 폴더가 있으면 경로로 불러와도 됩니다.</li>
+          <li><b>계산</b> → RMS 재투영 오차 0.5 px 이하면 좋음. 튀는 사진은 지우고 다시 계산 → <b>저장</b> (ROS camera_info YAML + numpy).</li>
+        </ol>
+      </details>
+      <div class="grid g21">
+        <div class="card stream-card">
+          <h3>카메라 <span class="tag" id="cam-found">보드 없음</span>
+            <label class="toggle"><input type="checkbox" id="cam-undist"> 왜곡 보정 보기</label></h3>
+          <div class="stream"><img id="cam-img" alt=""><div class="no-img" id="cam-none">영상 없음</div></div>
+          <div class="row">
+            <input id="cam-topic" class="grow" value="/camera/image_raw">
+            <button id="cam-topic-set" class="ghost">토픽 변경</button>
+            <button id="cam-capture" class="primary">캡처 (C)</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>체커보드</h3>
+          <div class="row3">
+            <label class="field col"><span>가로 코너</span><input id="cb-cols" type="number" min="3"></label>
+            <label class="field col"><span>세로 코너</span><input id="cb-rows" type="number" min="3"></label>
+            <label class="field col"><span>칸 크기 mm</span><input id="cb-sq" type="number" step="0.1"></label>
+          </div>
+          <button id="cb-apply" class="ghost wide">보드 설정 적용</button>
+          <h3 class="mt">커버리지 <span class="tag" id="cam-count">0장</span></h3>
+          <div id="cov"></div>
+          <div class="row mt">
+            <input id="cam-dir" class="grow" placeholder="이미지 폴더 경로 (예: ~/pinky/calib_img)">
+            <button id="cam-load" class="ghost">불러오기</button>
+          </div>
+          <div class="row mt">
+            <button id="cam-calib" class="primary grow">계산</button>
+            <button id="cam-clear" class="ghost">모두 지우기</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid g21">
+        <div class="card"><h3>캡처한 사진</h3><div class="thumbs" id="thumbs"></div></div>
+        <div class="card result">
+          <h3>결과</h3>
+          <div id="cam-result" class="muted">아직 계산하지 않았습니다.</div>
+          <button id="cam-save" class="primary wide">결과 저장</button>
+          <p class="muted small" id="cam-saved"></p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------------- IMU -->
+    <div class="tab" id="tab-imu" hidden>
+      <details class="guide">
+        <summary>절차 — BNO055는 IMU 모드(자력계 없음)로 동작, 칩 보정 상태는 ROS로 나오지 않음</summary>
+        <ol>
+          <li>로봇을 평평한 바닥에 두고 움직이지 않게 한 뒤 <b>정지 측정</b> (10초): 자이로 바이어스·노이즈, 가속도 크기(9.81 근처), 기울기.</li>
+          <li>오도메트리 탭의 <b>회전 시험</b>을 하면 IMU 회전각과 자이로 단위(rad/s 인지 deg/s 인지)를 같이 확인합니다.</li>
+        </ol>
+        <p class="muted">주의: <code>pinky_imu_bno055</code>는 자이로 원시값을 16으로 나눠 그대로 내보냅니다. BNO055에서 이 값은 <b>deg/s</b>인데 <code>sensor_msgs/Imu</code>는 rad/s를 기대합니다. robot_localization 등에 넣기 전에 확인하세요. 시뮬에는 IMU 토픽이 없습니다.</p>
+      </details>
+      <div class="grid g3">
+        <div class="card">
+          <h3>실시간 <span class="tag" id="imu-hz">—</span></h3>
+          <div class="row"><input id="imu-topic" class="grow" value="/imu_raw"><button id="imu-topic-set" class="ghost">토픽 변경</button></div>
+          <dl class="kv" id="imu-live"></dl>
+          <canvas id="imu-spark" width="400" height="90"></canvas>
+        </div>
+        <div class="card">
+          <h3>정지 측정</h3>
+          <label class="field"><span>측정 시간</span><input id="imu-sec" type="number" value="10" min="2" max="60"><em>s</em></label>
+          <button id="imu-sample" class="primary wide">정지 측정 시작</button>
+          <div class="progress"><div id="imu-bar"></div></div>
+          <div id="imu-result" class="muted small">아직 측정하지 않았습니다.</div>
+          <button id="imu-save" class="ghost wide mt">결과 저장</button>
+        </div>
+        <div class="card">
+          <h3>자이로 단위 점검</h3>
+          <div id="imu-unit" class="muted">오도메트리 탭에서 회전 시험을 하면 여기에 나옵니다.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card logcard"><h3>로그</h3><div class="log" id="calib-log"></div></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

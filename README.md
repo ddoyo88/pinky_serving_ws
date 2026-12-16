@@ -19,6 +19,9 @@ config/cafe_layout.yaml (도면, mm)
         ├─► maps/cafe.yaml/pgm  ── Nav2 map_server + AMCL
         ├─► config/poses.yaml   ── 서빙 정지·픽업·대기 좌표 ──► serve_tour (Nav2 목표)
         └─► docs/assets/layout.png (평면도 미리보기)
+
+pinky_dashboard (웹, http://localhost:8080) ── /odom /ground_truth /camera /imu_raw 받기, /cmd_vel 내기
+        └─► calibration/pinky_calibration.yaml · calibration/camera/front_camera.yaml
 ```
 
 ![평면도 (맵 좌표, 분홍 = 핑키+트레이 자리)](docs/assets/layout.png)
@@ -50,6 +53,7 @@ TF: `map → odom → base_footprint → base_link → …` (pinky_description �
 - Ubuntu 24.04 · ROS 2 Jazzy · MuJoCo 3.6 · Nav2 (apt) · Python: numpy, PyYAML, matplotlib
 - `src/pinky_pro/`: 공식 [pinklab-art/pinky_pro](https://github.com/pinklab-art/pinky_pro) @ b1600c3 (git 서브모듈). 직접 수정하지 않는다.
 - `src/pinky_serving_sim/`: 이 프로젝트 패키지 (월드·맵·Nav2 파라미터·launch·검증 스크립트)
+- `src/pinky_dashboard/`: 웹 대시보드 (Python 표준 라이브러리 HTTP 서버 + rclpy + OpenCV, 추가 설치 없음, [ADR-01](docs/decisions.md))
 
 ---
 
@@ -59,7 +63,7 @@ TF: `map → odom → base_footprint → base_link → …` (pinky_description �
 git clone --recurse-submodules <이 저장소 URL> pinky_serving_ws
 cd pinky_serving_ws
 source /opt/ros/jazzy/setup.bash
-colcon build --symlink-install --packages-up-to pinky_mujoco pinky_navigation pinky_serving_sim
+colcon build --symlink-install --packages-up-to pinky_mujoco pinky_navigation pinky_serving_sim pinky_dashboard
 source install/setup.bash
 ```
 
@@ -97,7 +101,21 @@ MUJOCO_GL=egl python3 scripts/render_scene.py              # docs/assets/cafe_mu
 SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
 `ros2 launch pinky_navigation gz_map_building.launch.xml` (실물 절차 연습용).
 
-### 5-2. Real robot
+### 5-2. 대시보드 (실행 · 관제 · 명령 · 캘리브레이션)
+```bash
+ros2 run pinky_dashboard dashboard            # 브라우저로 http://localhost:8080 (다른 PC: http://<IP>:8080)
+```
+지금은 **캘리브레이션**만 동작하고 실행·관제·명령 탭은 다음 단계입니다. 위쪽 칩이 토픽 상태(Hz), 오른쪽 위 **비상 정지**(Space)는 시험을 멈추고 `/cmd_vel` 0을 보냅니다.
+
+| 탭 | 하는 일 | 결과 |
+|---|---|---|
+| 오도메트리 | 직진(odom으로 1 m 재고 정지) → 줄자 실측 mm 입력 → `wheel_radius`, 제자리 회전(720°) → 방향 오차 ° 입력 → `wheel_separation`. 시뮬은 `/ground_truth`, IMU가 있으면 IMU 각이 자동 실측값 | `calibration/pinky_calibration.yaml` + `bringup_robot.launch.xml wheel_radius:=… wheel_separation:=…` 명령 |
+| 카메라 | pinky_study 절차: 8×6 내부 코너 · 25 mm 체커보드, 실시간 코너 표시 · 커버리지 막대 · 캡처(C) 또는 `calib_img` 폴더 불러오기 → OpenCV 계산, 사진별 오차, 왜곡 보정 미리보기 | `calibration/camera/front_camera.yaml` (ROS camera_info) + `camera_matrix.npy` · `dist_coeffs.npy` |
+| IMU | BNO055 정지 측정(자이로 바이어스·노이즈, \|a\|, 기울기), 회전 시험 때 자이로 단위·방향 점검 | yaml의 `imu:` |
+
+pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringup을 저장된 명령으로 다시 띄웁니다. 캡처 사진(`calibration/camera/images/`)은 git에서 제외.
+
+### 5-3. Real robot
 아직 없음. 실물 카페를 만든 뒤 SLAM 지도와 서빙 좌표를 다시 찍는다.
 
 ---
@@ -108,6 +126,8 @@ SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
   → `~/cyclonedds.xml`이 없는 네트워크 장치 이름을 가리킴 (와이파이 이름이 `wlo1`로 바뀜).
   `~/cyclonedds.xml`을 `<NetworkInterface autodetermine="true"/>`로 고쳐 해결 (원본: `~/cyclonedds.xml.bak-20261216`).
   와이파이 없이 시뮬만 할 때는 터미널마다 `source scripts/sim_env.sh` (루프백 전용, 실물 로봇과는 통신 안 됨).
+- `pinky_imu_bno055`가 자이로를 **deg/s**로 내보냄(원시값 ÷ 16), `sensor_msgs/Imu` 규약은 rad/s. 서브모듈은 안 고치고 대시보드 IMU 탭에서 확인만 함. robot_localization 등에 넣을 때 주의.
+- pinky_pro에는 캘리브레이션 코드가 없음. 카메라 절차는 [pinky_study](https://github.com/pinklab-art/pinky_study/blob/main/1_pinky_blue/part3/01_calibration.md)(Pinky Blue, pinkylib — 소스 비공개)를 OpenCV로 다시 구현.
 - 서빙 정지 방향 오차가 12–16° → Nav2 기본 `yaw_goal_tolerance` 0.25 rad(14°) 때문. 아직 조정 안 함 ([docs/vnv.md](docs/vnv.md)).
 
 ---
@@ -115,3 +135,4 @@ SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
 ## 7. 더 자세한 문서
 - [docs/README.md](docs/README.md): 문서 색인
 - [docs/vnv.md](docs/vnv.md): 시험 기록
+- [docs/decisions.md](docs/decisions.md): 결정 기록 (ADR)

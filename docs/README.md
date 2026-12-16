@@ -6,6 +6,6 @@
 |---|---|---|
 | 기획 (PRD · UR → SR) | (예정) `prd.md` | 아직 없음 |
 | 설계 (배치 · 좌표계 · TF) | [../README.md §2](../README.md#2-system-architecture), `src/pinky_serving_sim/config/cafe_layout.yaml` | 시뮬 환경 완료 |
-| 결정 기록 (ADR) | (예정) `decisions.md` | — |
-| V&V 시험 기록 | [vnv.md](vnv.md) | TC-01 |
+| 결정 기록 (ADR) | [decisions.md](decisions.md) | ADR-01 |
+| V&V 시험 기록 | [vnv.md](vnv.md) | TC-01 – TC-06 |
 | 그림 | `assets/layout.png` (평면도), `assets/cafe_mujoco.png` (MuJoCo 장면, `scripts/render_scene.py`로 다시 찍음) | |

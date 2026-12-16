@@ -1,0 +1,717 @@
+"""ROS 2 side of the dashboard: topic health, calibration trials, camera, IMU.
+
+All public methods are called from HTTP threads; the executor runs in its own
+thread. self.lock guards shared state.
+"""
+import collections
+import glob
+import math
+import os
+import threading
+import time
+
+import cv2
+import numpy as np
+import rclpy
+import yaml
+from geometry_msgs.msg import PoseStamped, Twist
+from nav_msgs.msg import Odometry
+from rcl_interfaces.srv import GetParameters
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CompressedImage, Image, Imu, LaserScan
+from std_msgs.msg import Float32
+
+from . import calib_camera as cam
+from . import calib_imu
+from . import calib_odom as odo
+
+SETTLE_S = 1.0
+ODOM_STALE_S = 0.5
+CONTROL_HZ = 30.0
+
+
+def yaw_of(q):
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+class Rate:
+    """Message rate over the last few seconds (wall clock)."""
+
+    def __init__(self, window=3.0):
+        self.window = window
+        self.times = collections.deque()
+
+    def tick(self):
+        now = time.monotonic()
+        self.times.append(now)
+        while self.times and now - self.times[0] > self.window:
+            self.times.popleft()
+
+    def hz(self):
+        now = time.monotonic()
+        while self.times and now - self.times[0] > self.window:
+            self.times.popleft()
+        if len(self.times) < 2:
+            return 0.0
+        return (len(self.times) - 1) / max(self.times[-1] - self.times[0], 1e-3)
+
+    def age(self):
+        return time.monotonic() - self.times[-1] if self.times else None
+
+
+class DashboardNode(Node):
+    def __init__(self, data_dir):
+        super().__init__('pinky_dashboard')
+        self.lock = threading.RLock()
+        self.data_dir = data_dir
+        self.calib_file = os.path.join(data_dir, 'pinky_calibration.yaml')
+        self.cam_dir = os.path.join(data_dir, 'camera')
+        self.img_dir = os.path.join(self.cam_dir, 'images')
+        os.makedirs(self.img_dir, exist_ok=True)
+
+        self.rates = {}
+        self.log = collections.deque(maxlen=200)
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+
+        # robot state
+        self.odom = None            # (x, y, yaw)
+        self.odom_twist = (0.0, 0.0)
+        self.gt = None
+        self.imu = None             # dict
+        self.battery = None
+        self.scan_summary = None
+
+        # odometry calibration
+        saved = self.load_saved()
+        od = saved.get('odometry') or {}
+        self.params = {
+            'wheel_radius': float(od.get('wheel_radius', odo.DEFAULT_WHEEL_RADIUS)),
+            'wheel_separation': float(od.get('wheel_separation', odo.DEFAULT_WHEEL_SEPARATION)),
+        }
+        self.params_source = 'saved file' if od else 'pinky_params.yaml default'
+        self.trials = []
+        self.trial = None           # active trial dict
+        self.plan = None
+        self.next_trial_id = 1
+
+        # camera calibration
+        self.board = {'cols': cam.DEFAULT_COLS, 'rows': cam.DEFAULT_ROWS,
+                      'square_mm': cam.DEFAULT_SQUARE_MM}
+        self.frame = None
+        self.frame_seq = 0
+        self.live_corners = None
+        self.live_view = None
+        self.samples = []           # dicts: file, corners, view, size
+        self.cam_result = saved.get('camera', {}).get('result')
+        self.undistort = None
+        self.undistort_on = False
+        if self.cam_result:
+            self.undistort = cam.undistorter(self.cam_result)
+        self.cam_busy = None
+
+        # imu
+        self.imu_sampling = None    # list while sampling
+        self.imu_result = saved.get('imu')
+
+        self.subs = {}
+        self.topics = {
+            'odom': '/odom', 'scan': '/scan', 'ground_truth': '/ground_truth',
+            'battery': '/battery/voltage',
+            'camera': '/camera/image_raw', 'imu': '/imu_raw',
+        }
+        self.subs['odom'] = self.create_subscription(Odometry, '/odom', self.on_odom, 20)
+        self.subs['scan'] = self.create_subscription(
+            LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+        self.subs['ground_truth'] = self.create_subscription(
+            PoseStamped, '/ground_truth', self.on_gt, 20)
+        self.subs['battery'] = self.create_subscription(
+            Float32, '/battery/voltage', self.on_battery, 10)
+        self.set_camera_topic(self.topics['camera'])
+        self.set_imu_topic(self.topics['imu'])
+
+        self.param_client = self.create_client(GetParameters, '/pinky_bringup/get_parameters')
+        self.timer = self.create_timer(1.0 / CONTROL_HZ, self.control_tick)
+        self.detect_thread = threading.Thread(target=self.detect_loop, daemon=True)
+        self.detect_thread.start()
+        threading.Thread(target=self.load_captures, daemon=True).start()
+        self.note('대시보드 시작, 데이터 폴더 ' + data_dir)
+
+    # ---------------------------------------------------------------- utils
+    def note(self, text, level='info'):
+        with self.lock:
+            self.log.append({'t': time.strftime('%H:%M:%S'), 'level': level, 'text': text})
+        (self.get_logger().warning if level == 'warn' else self.get_logger().info)(text)
+
+    def rate(self, key):
+        return self.rates.setdefault(key, Rate())
+
+    def load_saved(self):
+        try:
+            with open(self.calib_file) as f:
+                return yaml.safe_load(f) or {}
+        except FileNotFoundError:
+            return {}
+
+    def write_saved(self, section, value):
+        with self.lock:
+            data = self.load_saved()
+            data[section] = value
+            os.makedirs(self.data_dir, exist_ok=True)
+            with open(self.calib_file, 'w') as f:
+                f.write('# Pinky Pro 캘리브레이션 결과 (pinky_dashboard가 씀)\n')
+                yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
+        return self.calib_file
+
+    # ---------------------------------------------------------------- callbacks
+    def on_odom(self, msg):
+        p = msg.pose.pose
+        with self.lock:
+            self.rate('odom').tick()
+            self.odom = (p.position.x, p.position.y, yaw_of(p.orientation))
+            self.odom_twist = (msg.twist.twist.linear.x, msg.twist.twist.angular.z)
+            if self.trial and self.trial['state'] == 'running':
+                path = self.trial['path']
+                if not path or math.hypot(path[-1][0] - self.odom[0], path[-1][1] - self.odom[1]) > 0.005 \
+                        or abs(odo.wrap(path[-1][2] - self.odom[2])) > 0.05:
+                    path.append(list(self.odom))
+
+    def on_gt(self, msg):
+        p = msg.pose
+        pose = (p.position.x, p.position.y, yaw_of(p.orientation))
+        with self.lock:
+            self.rate('ground_truth').tick()
+            t = self.trial
+            if t and t['state'] in ('running', 'settling') and self.gt is not None:
+                t['_gt_turn'] += odo.wrap(pose[2] - self.gt[2])
+                gp = t['gt_path']
+                if not gp or math.hypot(gp[-1][0] - pose[0], gp[-1][1] - pose[1]) > 0.005:
+                    gp.append(list(pose))
+            self.gt = pose
+
+    def on_scan(self, msg):
+        with self.lock:
+            self.rate('scan').tick()
+            r = np.asarray(msg.ranges, dtype=float)
+            valid = r[np.isfinite(r) & (r > msg.range_min)]
+            self.scan_summary = {'n': int(len(r)), 'min': float(valid.min()) if len(valid) else None}
+
+    def on_battery(self, msg):
+        with self.lock:
+            self.rate('battery').tick()
+            self.battery = float(msg.data)
+
+    def on_imu(self, msg):
+        q = msg.orientation
+        yaw = yaw_of(q)
+        g, a = msg.angular_velocity, msg.linear_acceleration
+        with self.lock:
+            self.rate('imu').tick()
+            prev = self.imu
+            self.imu = {'gyro': [g.x, g.y, g.z], 'accel': [a.x, a.y, a.z], 'yaw': yaw}
+            if self.imu_sampling is not None:
+                self.imu_sampling.append((g.x, g.y, g.z, a.x, a.y, a.z))
+            t = self.trial
+            if t and t['state'] in ('running', 'settling') and prev is not None:
+                t['_imu_turn'] += odo.wrap(yaw - prev['yaw'])
+                if t['kind'] == 'rotate' and t['state'] == 'running':
+                    t['_gyro_pairs'].append((g.z, self.odom_twist[1]))
+
+    def on_image(self, msg):
+        try:
+            frame = image_to_bgr(msg)
+        except ValueError as error:
+            self.rate('camera').tick()
+            if self.frame_seq % 100 == 0:
+                self.note(str(error), 'warn')
+            self.frame_seq += 1
+            return
+        with self.lock:
+            self.rate('camera').tick()
+            self.frame = frame
+            self.frame_seq += 1
+
+    # ---------------------------------------------------------------- topic config
+    def set_camera_topic(self, topic):
+        with self.lock:
+            if 'camera' in self.subs:
+                self.destroy_subscription(self.subs['camera'])
+            self.rates.pop('camera', None)
+            self.frame = None
+            self.topics['camera'] = topic
+            mtype = CompressedImage if topic.endswith('/compressed') else Image
+            self.subs['camera'] = self.create_subscription(mtype, topic, self.on_image, qos_profile_sensor_data)
+
+    def set_imu_topic(self, topic):
+        with self.lock:
+            if 'imu' in self.subs:
+                self.destroy_subscription(self.subs['imu'])
+            self.rates.pop('imu', None)
+            self.imu = None
+            self.topics['imu'] = topic
+            self.subs['imu'] = self.create_subscription(Imu, topic, self.on_imu, qos_profile_sensor_data)
+
+    # ---------------------------------------------------------------- motion
+    def publish_cmd(self, linear, angular):
+        msg = Twist()
+        msg.linear.x, msg.angular.z = float(linear), float(angular)
+        self.cmd_pub.publish(msg)
+
+    def estop(self):
+        with self.lock:
+            if self.trial and self.trial['state'] in ('running', 'settling'):
+                self.finish_trial('aborted', '비상 정지')
+        for _ in range(3):
+            self.publish_cmd(0.0, 0.0)
+        self.note('비상 정지: /cmd_vel 0 발행', 'warn')
+
+    def start_trial(self, kind, target, direction, speed):
+        with self.lock:
+            if self.trial and self.trial['state'] in ('running', 'settling'):
+                raise RuntimeError('이미 시험이 진행 중입니다')
+            if self.odom is None or (self.rate('odom').age() or 99) > ODOM_STALE_S:
+                raise RuntimeError('/odom 이 들어오지 않습니다 (로봇 또는 시뮬을 먼저 켜세요)')
+            if kind not in ('straight', 'rotate'):
+                raise ValueError(kind)
+            target_si = float(target) if kind == 'straight' else math.radians(float(target))
+            self.plan = odo.MotionPlan(kind, target_si, direction, speed, self.odom)
+            gt_live = self.gt is not None and (self.rate('ground_truth').age() or 99) < 1.0
+            imu_live = self.imu is not None and (self.rate('imu').age() or 99) < 1.0
+            self.trial = {
+                'id': self.next_trial_id, 'kind': kind, 'direction': 1 if direction >= 0 else -1,
+                'target': target_si, 'speed': speed, 'state': 'running',
+                'started': time.time(), 'start_wall': time.monotonic(),
+                'odom': None, 'gt': None, 'imu': None, 'manual': None, 'estimate': None,
+                'progress': 0.0, 'path': [list(self.odom)], 'gt_path': [],
+                'odom0': list(self.odom), 'gt0': list(self.gt) if gt_live else None,
+                'imu_live': imu_live, 'gyro_unit': None, 'message': '',
+                '_gt_turn': 0.0, '_imu_turn': 0.0, '_gyro_pairs': [], '_settle_until': None,
+                'time': time.strftime('%H:%M:%S'),
+            }
+            self.next_trial_id += 1
+            self.trials.append(self.trial)
+            what = f'직진 {target_si:.3f} m' if kind == 'straight' else f'회전 {float(target):.0f}°'
+            self.note(f'시험 #{self.trial["id"]} 시작: {what}, 방향 {"+" if direction >= 0 else "-"}')
+            return self.trial['id']
+
+    def control_tick(self):
+        with self.lock:
+            t = self.trial
+            if not t or t['state'] not in ('running', 'settling'):
+                return
+            now = time.monotonic()
+            if (self.rate('odom').age() or 99) > ODOM_STALE_S:
+                self.finish_trial('aborted', '/odom 끊김')
+                self.publish_cmd(0.0, 0.0)
+                return
+            if t['state'] == 'running':
+                if now - t['start_wall'] > self.plan.timeout():
+                    self.finish_trial('aborted', '시간 초과')
+                    self.publish_cmd(0.0, 0.0)
+                    return
+                lin, ang, done = self.plan.step(self.odom, 1.0 / CONTROL_HZ)
+                t['progress'] = self.plan.progress
+                self.publish_cmd(lin, ang)
+                if done:
+                    t['state'] = 'settling'
+                    t['_settle_until'] = now + SETTLE_S
+                return
+            # settling: hold zero, then measure
+            self.publish_cmd(0.0, 0.0)
+            self.plan.update(self.odom)
+            if now >= t['_settle_until']:
+                self.measure_trial()
+
+    def measure_trial(self):
+        t = self.trial
+        x0, y0, _ = t['odom0']
+        if t['kind'] == 'straight':
+            t['odom'] = math.hypot(self.odom[0] - x0, self.odom[1] - y0)
+            if t['gt0'] is not None and self.gt is not None:
+                t['gt'] = math.hypot(self.gt[0] - t['gt0'][0], self.gt[1] - t['gt0'][1])
+        else:
+            t['odom'] = abs(self.plan.turned)
+            if t['gt0'] is not None:
+                t['gt'] = abs(t['_gt_turn'])
+            if t['imu_live']:
+                t['imu'] = abs(t['_imu_turn'])
+                t['gyro_unit'] = calib_imu.gyro_unit(t['_gyro_pairs'])
+        t['progress'] = self.plan.progress
+        auto = t['gt'] is not None or t['imu'] is not None
+        t['state'] = 'done' if auto else 'measure'
+        self.plan = None
+        msg = f'시험 #{t["id"]} 끝: odom {fmt_trial(t, t["odom"])}'
+        if t['gt'] is not None:
+            msg += f', ground_truth {fmt_trial(t, t["gt"])}'
+        if t['imu'] is not None:
+            msg += f', IMU {fmt_trial(t, t["imu"])}'
+        if not auto:
+            msg += ' — 실측값을 입력하세요'
+        self.note(msg)
+
+    def finish_trial(self, state, message):
+        t = self.trial
+        t['state'] = state
+        t['message'] = message
+        self.plan = None
+        self.note(f'시험 #{t["id"]} 중단: {message}', 'warn')
+
+    def set_manual(self, trial_id, value):
+        """value: straight -> actual distance in mm; rotate -> heading error in deg (+ = turned more)."""
+        with self.lock:
+            t = self.find_trial(trial_id)
+            if t['odom'] is None:
+                raise RuntimeError('끝난 시험에만 실측값을 넣을 수 있습니다')
+            if value is None:
+                t['manual'] = None
+            elif t['kind'] == 'straight':
+                t['manual'] = float(value) / 1000.0
+            else:
+                t['manual'] = t['target'] + math.radians(float(value))
+            t['manual_input'] = value
+            if t['state'] == 'measure':
+                t['state'] = 'done'
+
+    def delete_trial(self, trial_id):
+        with self.lock:
+            t = self.find_trial(trial_id)
+            if t is self.trial and t['state'] in ('running', 'settling'):
+                raise RuntimeError('진행 중인 시험은 먼저 정지하세요')
+            self.trials.remove(t)
+            if t is self.trial:
+                self.trial = None
+
+    def find_trial(self, trial_id):
+        for t in self.trials:
+            if t['id'] == int(trial_id):
+                return t
+        raise KeyError(f'시험 #{trial_id} 없음')
+
+    def set_params(self, radius, separation, source='직접 입력'):
+        with self.lock:
+            self.params = {'wheel_radius': float(radius), 'wheel_separation': float(separation)}
+            self.params_source = source
+
+    def read_robot_params(self, timeout=2.0):
+        if not self.param_client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError('/pinky_bringup 노드가 없습니다 (실물 bringup이 켜져 있어야 함)')
+        req = GetParameters.Request(names=['wheel_radius', 'wheel_separation'])
+        future = self.param_client.call_async(req)
+        end = time.monotonic() + timeout
+        while not future.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        if not future.done():
+            raise RuntimeError('파라미터 응답 시간 초과')
+        values = [v.double_value for v in future.result().values]
+        self.set_params(values[0], values[1], '/pinky_bringup 에서 읽음')
+        return self.params
+
+    def odom_summary(self):
+        with self.lock:
+            return odo.summarize(self.trials, self.params['wheel_radius'], self.params['wheel_separation'])
+
+    def save_odom(self):
+        s = self.odom_summary()
+        prop = s['proposed']
+        value = {
+            'wheel_radius': round(prop['wheel_radius'], 6),
+            'wheel_separation': round(prop['wheel_separation'], 6),
+            'previous': {k: round(v, 6) for k, v in s['current'].items()},
+            'trials': {
+                'straight': s['wheel_radius']['n'] if s['wheel_radius'] else 0,
+                'rotate': s['wheel_separation']['n'] if s['wheel_separation'] else 0,
+            },
+            'std': {
+                'wheel_radius': round(s['wheel_radius']['std'], 7) if s['wheel_radius'] else None,
+                'wheel_separation': round(s['wheel_separation']['std'], 7) if s['wheel_separation'] else None,
+            },
+            'updated': time.strftime('%Y-%m-%d %H:%M:%S'),
+            'launch': ('ros2 launch pinky_bringup bringup_robot.launch.xml '
+                       f'wheel_radius:={prop["wheel_radius"]:.6f} '
+                       f'wheel_separation:={prop["wheel_separation"]:.6f}'),
+        }
+        path = self.write_saved('odometry', value)
+        self.note(f'오도메트리 저장: r={value["wheel_radius"]}, sep={value["wheel_separation"]} → {path}')
+        return value
+
+    # ---------------------------------------------------------------- camera
+    def detect_loop(self):
+        seen = -1
+        while rclpy.ok():
+            time.sleep(0.15)
+            with self.lock:
+                frame, seq, board = self.frame, self.frame_seq, dict(self.board)
+            if frame is None or seq == seen:
+                if frame is None:
+                    self.live_corners = None
+                continue
+            seen = seq
+            corners = cam.find_corners(frame, board['cols'], board['rows'], fast=True)
+            view = cam.view_params(corners, board['cols'], board['rows'],
+                                   (frame.shape[1], frame.shape[0])) if corners is not None else None
+            with self.lock:
+                self.live_corners, self.live_view = corners, view
+
+    def preview_jpeg(self, width=None):
+        with self.lock:
+            frame, corners, board = self.frame, self.live_corners, self.board
+            und = self.undistort if self.undistort_on else None
+        if frame is None:
+            return None
+        if und is not None:
+            out = und(frame)
+        else:
+            out = cam.draw_overlay(frame, corners, board['cols'], board['rows'])
+        if width and out.shape[1] > width:
+            out = cv2.resize(out, None, fx=width / out.shape[1], fy=width / out.shape[1])
+        ok, buf = cv2.imencode('.jpg', out, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return buf.tobytes() if ok else None
+
+    def set_board(self, cols, rows, square_mm):
+        with self.lock:
+            changed = (int(cols), int(rows)) != (self.board['cols'], self.board['rows'])
+            self.board = {'cols': int(cols), 'rows': int(rows), 'square_mm': float(square_mm)}
+        if changed:
+            threading.Thread(target=self.redetect_all, daemon=True).start()
+
+    def add_sample(self, image, filename, source):
+        board = self.board
+        corners = cam.find_corners(image, board['cols'], board['rows'])
+        if corners is None:
+            return None
+        size = (image.shape[1], image.shape[0])
+        sample = {'file': filename, 'corners': corners, 'size': size, 'source': source,
+                  'view': cam.view_params(corners, board['cols'], board['rows'], size), 'error': None}
+        with self.lock:
+            if self.samples and self.samples[0]['size'] != size:
+                raise RuntimeError(f'이미지 크기가 다릅니다 {size} ≠ {self.samples[0]["size"]}')
+            self.samples.append(sample)
+        return sample
+
+    def capture(self):
+        with self.lock:
+            frame = None if self.frame is None else self.frame.copy()
+        if frame is None:
+            raise RuntimeError(f'{self.topics["camera"]} 영상이 없습니다')
+        name = os.path.join(self.img_dir, time.strftime('%Y%m%d_%H%M%S_') + f'{len(self.samples) + 1:02d}.png')
+        sample = self.add_sample(frame, name, 'live')
+        if sample is None:
+            raise RuntimeError(f'체커보드({self.board["cols"]}×{self.board["rows"]} 내부 코너)를 찾지 못했습니다')
+        cv2.imwrite(name, frame)
+        self.note(f'캡처 {len(self.samples)}장째: {os.path.basename(name)}')
+        return len(self.samples)
+
+    def load_dir(self, path):
+        path = os.path.expanduser(path)
+        files = sorted(f for ext in ('*.png', '*.jpg', '*.jpeg', '*.bmp')
+                       for f in glob.glob(os.path.join(path, ext)))
+        if not files:
+            raise RuntimeError(f'{path} 에 이미지가 없습니다')
+        known = {s['file'] for s in self.samples}
+        added = missed = 0
+        for f in files:
+            if f in known:
+                continue
+            image = cv2.imread(f)
+            if image is not None and self.add_sample(image, f, 'folder'):
+                added += 1
+            else:
+                missed += 1
+        self.note(f'폴더 {path}: {added}장 추가, {missed}장 체커보드 못 찾음')
+        return {'added': added, 'missed': missed}
+
+    def load_captures(self):
+        files = sorted(glob.glob(os.path.join(self.img_dir, '*.png')))
+        for f in files:
+            image = cv2.imread(f)
+            if image is not None:
+                try:
+                    self.add_sample(image, f, 'live')
+                except RuntimeError:
+                    pass
+        if files:
+            self.note(f'이전 캡처 {len(self.samples)}장 불러옴')
+
+    def redetect_all(self):
+        with self.lock:
+            old = list(self.samples)
+            self.samples = []
+        for s in old:
+            image = cv2.imread(s['file'])
+            if image is not None:
+                self.add_sample(image, s['file'], s['source'])
+        self.note(f'보드 크기 변경: {len(self.samples)}/{len(old)}장에서 코너 다시 찾음')
+
+    def delete_sample(self, index):
+        with self.lock:
+            s = self.samples.pop(int(index))
+        if s['source'] == 'live' and s['file'].startswith(self.img_dir):
+            try:
+                os.remove(s['file'])
+            except OSError:
+                pass
+
+    def clear_samples(self):
+        with self.lock:
+            samples, self.samples = self.samples, []
+        for s in samples:
+            if s['source'] == 'live' and s['file'].startswith(self.img_dir):
+                try:
+                    os.remove(s['file'])
+                except OSError:
+                    pass
+
+    def thumb(self, index, width=200):
+        with self.lock:
+            s = self.samples[int(index)]
+            board = self.board
+        image = cv2.imread(s['file'])
+        if image is None:
+            return None
+        image = cam.draw_overlay(image, s['corners'], board['cols'], board['rows'])
+        image = cv2.resize(image, None, fx=width / image.shape[1], fy=width / image.shape[1])
+        ok, buf = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        return buf.tobytes() if ok else None
+
+    def calibrate_camera(self):
+        with self.lock:
+            samples = list(self.samples)
+            board = dict(self.board)
+        if not samples:
+            raise RuntimeError('캡처한 이미지가 없습니다')
+        self.cam_busy = '계산 중'
+        try:
+            result = cam.calibrate([s['corners'] for s in samples], board['cols'], board['rows'],
+                                   board['square_mm'], samples[0]['size'])
+        finally:
+            self.cam_busy = None
+        result['topic'] = self.topics['camera']
+        with self.lock:
+            for s, e in zip(samples, result['per_view_error']):
+                s['error'] = e
+            self.cam_result = result
+            self.undistort = cam.undistorter(result)
+        self.note(f'카메라 캘리브레이션: {len(samples)}장, RMS {result["rms"]:.3f} px')
+        return result
+
+    def save_camera(self):
+        with self.lock:
+            result = self.cam_result
+        if not result:
+            raise RuntimeError('먼저 캘리브레이션을 계산하세요')
+        path = cam.save(result, self.cam_dir)
+        self.write_saved('camera', {'file': path, 'result': result})
+        self.note(f'카메라 저장: {path}')
+        return path
+
+    # ---------------------------------------------------------------- imu
+    def sample_imu(self, seconds):
+        with self.lock:
+            if (self.rate('imu').age() or 99) > 1.0:
+                raise RuntimeError(f'{self.topics["imu"]} 가 들어오지 않습니다')
+            self.imu_sampling = []
+        try:
+            time.sleep(float(seconds))
+        finally:
+            with self.lock:
+                samples, self.imu_sampling = self.imu_sampling, None
+        result = calib_imu.rest_stats(samples)
+        result['seconds'] = float(seconds)
+        result['topic'] = self.topics['imu']
+        result['time'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        with self.lock:
+            self.imu_result = result
+        self.note(f'IMU 정지 측정 {len(samples)}개: |a|={result["accel_norm"]:.3f}, '
+                  f'gyro bias z={result["gyro_bias"][2]:.4f}')
+        return result
+
+    def save_imu(self):
+        with self.lock:
+            result = self.imu_result
+        if not result:
+            raise RuntimeError('먼저 정지 측정을 하세요')
+        path = self.write_saved('imu', result)
+        self.note(f'IMU 결과 저장 → {path}')
+        return path
+
+    # ---------------------------------------------------------------- snapshot for the UI
+    def snapshot(self):
+        with self.lock:
+            topics = {}
+            for key, name in self.topics.items():
+                r = self.rates.get(key)
+                topics[key] = {'name': name, 'hz': round(r.hz(), 1) if r else 0.0,
+                               'age': round(r.age(), 2) if r and r.age() is not None else None}
+            trials = [public_trial(t) for t in self.trials]
+            return {
+                'time': time.time(),
+                'topics': topics,
+                'odom': self.odom, 'odom_twist': self.odom_twist, 'gt': self.gt,
+                'imu': self.imu, 'battery': self.battery, 'scan': self.scan_summary,
+                'log': list(self.log)[-40:],
+                'odometry': {
+                    'params': self.params, 'params_source': self.params_source,
+                    'trials': trials,
+                    'active': public_trial(self.trial) if self.trial else None,
+                    'summary': odo.summarize(self.trials, self.params['wheel_radius'],
+                                             self.params['wheel_separation']),
+                    'saved': self.load_saved().get('odometry'),
+                },
+                'camera': {
+                    'board': self.board,
+                    'live_found': self.live_corners is not None,
+                    'live_view': self.live_view,
+                    'frame_size': None if self.frame is None else [self.frame.shape[1], self.frame.shape[0]],
+                    'samples': [{'file': os.path.basename(s['file']), 'view': s['view'], 'error': s['error'],
+                                 'source': s['source']} for s in self.samples],
+                    'coverage': cam.coverage([s['view'] for s in self.samples]),
+                    'result': self.cam_result, 'undistort': self.undistort_on,
+                    'busy': self.cam_busy, 'dir': self.cam_dir,
+                },
+                'imu_calib': {
+                    'sampling': self.imu_sampling is not None,
+                    'n': len(self.imu_sampling) if self.imu_sampling is not None else 0,
+                    'result': self.imu_result,
+                },
+                'calib_file': self.calib_file,
+            }
+
+
+def public_trial(t):
+    out = {k: v for k, v in t.items() if not k.startswith('_')}
+    for key in ('path', 'gt_path'):
+        pts = out[key]
+        if len(pts) > 300:
+            step = len(pts) / 300
+            out[key] = [pts[int(i * step)] for i in range(300)] + [pts[-1]]
+    return out
+
+
+def fmt_trial(t, value):
+    return f'{value * 1000:.1f} mm' if t['kind'] == 'straight' else f'{math.degrees(value):.2f}°'
+
+
+def image_to_bgr(msg):
+    if isinstance(msg, CompressedImage):
+        frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            raise ValueError('압축 영상을 풀 수 없습니다')
+        return frame
+    enc = msg.encoding.lower()
+    channels = {'rgb8': 3, 'bgr8': 3, 'rgba8': 4, 'bgra8': 4, 'mono8': 1}.get(enc)
+    if channels is None:
+        if enc in ('yuv422', 'yuv422_yuy2', 'yuyv'):
+            raw = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step // 2, 2)[:, :msg.width]
+            return cv2.cvtColor(raw, cv2.COLOR_YUV2BGR_YUY2)
+        raise ValueError(f'지원하지 않는 영상 인코딩: {msg.encoding}')
+    raw = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * channels]
+    raw = raw.reshape(msg.height, msg.width, channels) if channels > 1 else raw.reshape(msg.height, msg.width)
+    if enc == 'rgb8':
+        return cv2.cvtColor(raw, cv2.COLOR_RGB2BGR)
+    if enc == 'rgba8':
+        return cv2.cvtColor(raw, cv2.COLOR_RGBA2BGR)
+    if enc == 'bgra8':
+        return cv2.cvtColor(raw, cv2.COLOR_BGRA2BGR)
+    if enc == 'mono8':
+        return cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+    return raw.copy()

@@ -1,0 +1,448 @@
+'use strict';
+// Pinky 서빙 관제 대시보드 — 상태는 /api/events(SSE)로 받고, 명령은 POST /api/...
+const $ = (id) => document.getElementById(id);
+const deg = (r) => r * 180 / Math.PI;
+const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : Number(v).toFixed(d);
+let S = null;                    // last state
+let lastMsg = 0;
+
+// ------------------------------------------------------------------ helpers
+async function api(path, body = {}) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({ error: res.statusText }));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data.result;
+}
+function toast(text, err = false) {
+  const el = document.createElement('div');
+  el.textContent = text;
+  if (err) el.className = 'err';
+  $('toast').appendChild(el);
+  setTimeout(() => el.remove(), err ? 6000 : 3000);
+}
+async function act(btn, fn, okText) {
+  if (btn) btn.disabled = true;
+  try { const r = await fn(); if (okText) toast(typeof okText === 'function' ? okText(r) : okText); return r; }
+  catch (e) { toast(e.message, true); }
+  finally { if (btn) btn.disabled = false; }
+}
+function segValue(id) { return $(id).querySelector('.active').dataset.v; }
+function bindSeg(id, onChange) {
+  $(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    if (onChange) onChange(b.dataset.v);
+  });
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ------------------------------------------------------------------ navigation
+const TITLES = { overview: '개요', launch: '실행', monitor: '관제', command: '명령', calib: '캘리브레이션' };
+function show(page, tab) {
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === page));
+  document.querySelectorAll('.page').forEach((p) => { p.hidden = p.id !== 'page-' + page; });
+  $('page-title').textContent = TITLES[page] || page;
+  if (page === 'calib') {
+    tab = tab || currentTab();
+    document.querySelectorAll('#calib-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + tab; });
+  }
+  history.replaceState(null, '', '#' + page + (page === 'calib' ? '/' + (tab || currentTab()) : ''));
+  updateStream();
+}
+function currentTab() { const b = document.querySelector('#calib-tabs button.active'); return b ? b.dataset.tab : 'odom'; }
+function currentPage() { const a = document.querySelector('#nav a.active'); return a ? a.dataset.page : 'calib'; }
+$('nav').addEventListener('click', (e) => { const a = e.target.closest('a'); if (a) show(a.dataset.page); });
+$('calib-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show('calib', b.dataset.tab); });
+
+// ------------------------------------------------------------------ live state
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onmessage = (e) => { lastMsg = Date.now(); S = JSON.parse(e.data); render(S); };
+  es.onerror = () => { es.close(); setTimeout(connect, 1500); };
+}
+setInterval(() => {
+  const ok = Date.now() - lastMsg < 2000;
+  $('conn-dot').className = 'dot ' + (ok ? 'ok' : 'bad');
+  $('conn-text').textContent = ok ? '대시보드 서버 연결됨' : '서버 연결 끊김';
+}, 500);
+
+const TOPIC_LABEL = { odom: 'odom', scan: 'scan', camera: 'camera', imu: 'imu', ground_truth: 'ground truth', battery: 'battery' };
+function topicState(t) {
+  if (t.age === null) return 'bad';
+  return t.age < 1.5 ? 'ok' : 'warn';
+}
+function render(s) {
+  // header chips
+  $('topic-chips').innerHTML = Object.entries(s.topics).map(([k, t]) =>
+    `<span class="chip" title="${esc(t.name)}"><span class="dot ${topicState(t)}"></span>${TOPIC_LABEL[k] || k} <b>${t.age !== null && t.age < 1.5 ? fmt(t.hz, 0) + ' Hz' : '—'}</b></span>`).join('');
+  $('calib-file').textContent = s.calib_file;
+  renderLog(s.log);
+  if (currentPage() === 'overview') renderOverview(s);
+  if (currentPage() === 'calib') {
+    const tab = currentTab();
+    if (tab === 'odom') renderOdom(s);
+    if (tab === 'camera') renderCamera(s);
+    if (tab === 'imu') renderImu(s);
+  }
+  imuHistory(s);
+}
+let logSig = '';
+function renderLog(log) {
+  const sig = log.length + (log.length ? log[log.length - 1].t + log[log.length - 1].text : '');
+  if (sig === logSig) return;
+  logSig = sig;
+  const html = log.slice().reverse().map((l) => `<div class="${l.level}"><span class="t">${l.t}</span>${esc(l.text)}</div>`).join('');
+  $('calib-log').innerHTML = html;
+  $('ov-log').innerHTML = html;
+}
+
+// ------------------------------------------------------------------ overview
+function renderOverview(s) {
+  $('ov-topics').innerHTML = '<tr><th>토픽</th><th>Hz</th><th>마지막</th></tr>' + Object.values(s.topics).map((t) =>
+    `<tr><td><span class="dot ${topicState(t)}" style="display:inline-block;margin-right:6px"></span>${esc(t.name)}</td><td>${fmt(t.hz, 1)}</td><td>${t.age === null ? '없음' : fmt(t.age, 1) + ' s'}</td></tr>`).join('');
+  const o = s.odom, g = s.gt;
+  $('ov-robot').innerHTML = `
+    <dt>odom</dt><dd>${o ? `x ${fmt(o[0], 3)} · y ${fmt(o[1], 3)} · ${fmt(deg(o[2]), 1)}°` : '—'}</dd>
+    <dt>ground truth</dt><dd>${g ? `x ${fmt(g[0], 3)} · y ${fmt(g[1], 3)} · ${fmt(deg(g[2]), 1)}°` : '— (시뮬 전용)'}</dd>
+    <dt>속도</dt><dd>${fmt(s.odom_twist[0], 3)} m/s · ${fmt(s.odom_twist[1], 2)} rad/s</dd>
+    <dt>배터리</dt><dd>${s.battery !== null ? fmt(s.battery, 2) + ' V' : '—'}</dd>
+    <dt>라이다 최근접</dt><dd>${s.scan && s.scan.min !== null ? fmt(s.scan.min, 3) + ' m' : '—'}</dd>`;
+  const od = s.odometry.saved, cr = s.camera.result, ir = s.imu_calib.result;
+  $('ov-calib').innerHTML = `
+    <dt>wheel_radius</dt><dd>${od ? fmt(od.wheel_radius * 1000, 3) + ' mm' : '저장 안 됨'}</dd>
+    <dt>wheel_separation</dt><dd>${od ? fmt(od.wheel_separation * 1000, 3) + ' mm' : '저장 안 됨'}</dd>
+    <dt>카메라</dt><dd>${cr ? `RMS ${fmt(cr.rms, 3)} px · ${cr.width}×${cr.height}` : '없음'}</dd>
+    <dt>IMU</dt><dd>${ir ? `|a| ${fmt(ir.accel_norm, 3)} · bias z ${fmt(ir.gyro_bias[2], 4)}` : '없음'}</dd>`;
+}
+
+// ------------------------------------------------------------------ odometry
+let paramsShown = null;
+bindSeg('od-kind', (v) => { $('od-straight-form').hidden = v !== 'straight'; $('od-rotate-form').hidden = v !== 'rotate'; });
+bindSeg('od-sdir'); bindSeg('od-rdir');
+
+$('od-apply').onclick = (e) => act(e.target, () => api('/api/odom/params', {
+  wheel_radius: Number($('od-r').value) / 1000, wheel_separation: Number($('od-s').value) / 1000,
+}), '현재 파라미터를 바꿨습니다').then(() => { paramsShown = null; });
+$('od-default').onclick = (e) => act(e.target, () => api('/api/odom/params', {
+  wheel_radius: 0.027, wheel_separation: 0.0961, source: 'pinky_params.yaml 기본값' }), '기본값').then(() => { paramsShown = null; });
+$('od-read').onclick = (e) => act(e.target, () => api('/api/odom/read_params'), '로봇에서 읽었습니다').then(() => { paramsShown = null; });
+$('od-start').onclick = (e) => {
+  const kind = segValue('od-kind');
+  const body = kind === 'straight'
+    ? { kind, target: Number($('od-dist').value), speed: Number($('od-vel').value), direction: Number(segValue('od-sdir')) }
+    : { kind, target: Number($('od-turns').value), speed: Number($('od-wel').value), direction: Number(segValue('od-rdir')) };
+  act(e.target, () => api('/api/odom/trial', body), (id) => `시험 #${id} 시작`);
+};
+$('od-clear').onclick = (e) => act(e.target, () => api('/api/odom/clear'));
+$('od-save').onclick = (e) => act(e.target, () => api('/api/odom/save'), (r) => `저장: r ${(r.wheel_radius * 1000).toFixed(3)} mm, sep ${(r.wheel_separation * 1000).toFixed(3)} mm`);
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-copy]');
+  if (c) { navigator.clipboard.writeText($(c.dataset.copy).textContent).then(() => toast('복사했습니다')); }
+});
+
+function trialLabel(t) {
+  const dir = t.kind === 'straight' ? (t.direction > 0 ? '앞' : '뒤') : (t.direction > 0 ? '왼' : '오');
+  return t.kind === 'straight' ? `직진 ${fmt(t.target, 2)} m ${dir}` : `회전 ${fmt(deg(t.target), 0)}° ${dir}`;
+}
+function trialVal(t, v) { return v === null || v === undefined ? '—' : t.kind === 'straight' ? fmt(v * 1000, 1) + ' mm' : fmt(deg(v), 2) + '°'; }
+function actualOf(t) {
+  if (t.manual !== null && t.manual !== undefined) return [t.manual, 'manual'];
+  if (t.gt !== null && t.gt !== undefined) return [t.gt, 'gt'];
+  if (t.imu !== null && t.imu !== undefined) return [t.imu, 'imu'];
+  return [null, null];
+}
+const SRC = { manual: '직접', gt: 'ground truth', imu: 'IMU' };
+let trialsSig = '';
+function renderOdom(s) {
+  const od = s.odometry;
+  const p = od.params;
+  const sig = p.wheel_radius + '/' + p.wheel_separation;
+  if (paramsShown !== sig && document.activeElement !== $('od-r') && document.activeElement !== $('od-s')) {
+    $('od-r').value = (p.wheel_radius * 1000).toFixed(3);
+    $('od-s').value = (p.wheel_separation * 1000).toFixed(3);
+    paramsShown = sig;
+  }
+  $('od-src').textContent = od.params_source;
+
+  // active trial
+  const a = od.active;
+  const running = a && (a.state === 'running' || a.state === 'settling');
+  $('od-start').disabled = running || !s.odom;
+  let status = s.odom ? '대기' : '/odom 없음 — 로봇 bringup 또는 시뮬을 켜세요';
+  let pct = 0;
+  if (a) {
+    pct = Math.max(0, Math.min(1, a.progress / a.target)) * 100;
+    status = { running: '주행 중…', settling: '정지 후 안정화…', measure: '실측값을 표에 입력하세요', done: '완료', aborted: '중단: ' + a.message }[a.state]
+      + ` · #${a.id} ${trialLabel(a)} · ${trialVal(a, Math.abs(a.progress))}`;
+  }
+  $('od-bar').style.width = pct + '%';
+  $('od-status').textContent = status;
+  const o = s.odom;
+  $('od-live').innerHTML = o ? `<span>odom <b>${fmt(o[0], 3)}, ${fmt(o[1], 3)} m · ${fmt(deg(o[2]), 1)}°</b></span>
+    <span>v <b>${fmt(s.odom_twist[0], 3)}</b> m/s</span><span>ω <b>${fmt(s.odom_twist[1], 2)}</b> rad/s</span>` : '';
+  const shown = a || od.trials[od.trials.length - 1];
+  drawTrajectory(shown);
+
+  // trials table (rebuild only when something changed and nobody is typing in it)
+  const tsig = JSON.stringify(od.trials.map((t) => [t.id, t.state, t.odom, t.gt, t.imu, t.manual, t.estimate]));
+  const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#od-trials');
+  if (tsig !== trialsSig && !typing) {
+    trialsSig = tsig;
+    $('od-empty').hidden = od.trials.length > 0;
+    $('od-trials').querySelector('tbody').innerHTML = od.trials.slice().reverse().map((t) => {
+      const [act, src] = actualOf(t);
+      let err = '—', cls = '';
+      if (act !== null && t.odom) {
+        const e = (t.odom / act - 1) * 100;
+        err = (e > 0 ? '+' : '') + fmt(e, 2) + '%';
+        cls = Math.abs(e) < 1 ? 'err-ok' : Math.abs(e) < 3 ? 'err-mid' : 'err-bad';
+      }
+      const est = t.estimate ? fmt(t.estimate * 1000, 3) + (t.kind === 'straight' ? ' r' : ' sep') : '—';
+      const unit = t.kind === 'straight' ? 'mm' : '° 오차';
+      const ph = t.kind === 'straight' ? '실제 mm' : '+더/-덜';
+      const inp = t.odom !== null
+        ? `<input data-manual="${t.id}" type="number" step="${t.kind === 'straight' ? 1 : 0.5}" placeholder="${ph}" value="${t.manual_input ?? ''}" title="${unit}">`
+        : '';
+      const state = { running: '주행', settling: '안정화', aborted: '중단', measure: '입력 대기', done: '' }[t.state];
+      return `<tr class="${t === a && running ? 'active' : ''}">
+        <td>${t.id}</td><td>${trialLabel(t)}${state ? ` <span class="tag ${t.state === 'aborted' ? 'bad' : 'warn'}">${state}</span>` : ''}</td>
+        <td>${trialVal(t, t.odom)}</td><td>${trialVal(t, act)}</td>
+        <td>${src ? `<span class="src ${src}">${SRC[src]}</span>` : '—'}</td>
+        <td class="${cls}">${err}</td><td>${est}</td><td>${inp}</td>
+        <td><button class="x" data-del="${t.id}" title="삭제">✕</button></td></tr>`;
+    }).join('');
+  }
+
+  // result
+  const sm = od.summary;
+  const showRes = (key, big, delta, cur) => {
+    const st = sm[key];
+    const val = sm.proposed[key];
+    $(big).innerHTML = `${fmt(val * 1000, 3)}<small> mm</small>`;
+    if (st) {
+      const ch = (val / cur - 1) * 100;
+      $(delta).textContent = `${ch >= 0 ? '+' : ''}${fmt(ch, 2)}% · ±${fmt(st.std * 1000, 3)} mm · ${st.n}회`;
+    } else {
+      $(delta).textContent = '시험 없음 — 현재 값 유지';
+    }
+  };
+  showRes('wheel_radius', 'res-r', 'res-r-d', p.wheel_radius);
+  showRes('wheel_separation', 'res-s', 'res-s-d', p.wheel_separation);
+  $('od-save').disabled = !sm.wheel_radius && !sm.wheel_separation;
+  const cmd = `ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=${sm.proposed.wheel_radius.toFixed(6)} wheel_separation:=${sm.proposed.wheel_separation.toFixed(6)}`;
+  $('od-cmd').textContent = cmd;
+  const sv = od.saved;
+  $('od-saved').textContent = sv ? `저장됨 ${sv.updated}: r ${fmt(sv.wheel_radius * 1000, 3)} mm, sep ${fmt(sv.wheel_separation * 1000, 3)} mm` : '아직 저장한 결과가 없습니다.';
+  if (sv) $('launch-cmd').textContent = sv.launch;
+}
+$('od-trials').addEventListener('change', (e) => {
+  const id = e.target.dataset.manual; if (!id) return;
+  const v = e.target.value === '' ? null : Number(e.target.value);
+  act(null, () => api('/api/odom/manual', { id: Number(id), value: v }));
+  trialsSig = '';
+});
+$('od-trials').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  act(b, () => api('/api/odom/delete', { id: Number(b.dataset.del) }));
+});
+
+// trajectory: both paths moved to their own start pose (start at origin, facing +x)
+function local(path) {
+  if (!path || !path.length) return [];
+  const [x0, y0, t0] = path[0];
+  const c = Math.cos(-t0), s = Math.sin(-t0);
+  return path.map(([x, y]) => [(x - x0) * c - (y - y0) * s, (x - x0) * s + (y - y0) * c]);
+}
+function drawTrajectory(t) {
+  const cv = $('od-canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = W * 300 / 420;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const od = t ? local(t.path) : [], gt = t ? local(t.gt_path) : [];
+  const pts = od.concat(gt, [[0, 0]]);
+  let minX = Math.min(...pts.map((p) => p[0])), maxX = Math.max(...pts.map((p) => p[0]));
+  let minY = Math.min(...pts.map((p) => p[1])), maxY = Math.max(...pts.map((p) => p[1]));
+  const span = Math.max(maxX - minX, maxY - minY, 0.3) * 1.25;
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  const k = Math.min(W, H) / span;
+  const X = (x) => W / 2 + (x - cx) * k, Y = (y) => H / 2 - (y - cy) * k;
+  // grid 10 cm
+  ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 1;
+  const step = span > 3 ? 0.5 : 0.1;
+  for (let gx = Math.floor((cx - span) / step) * step; gx < cx + span; gx += step) { ctx.beginPath(); ctx.moveTo(X(gx), 0); ctx.lineTo(X(gx), H); ctx.stroke(); }
+  for (let gy = Math.floor((cy - span) / step) * step; gy < cy + span; gy += step) { ctx.beginPath(); ctx.moveTo(0, Y(gy)); ctx.lineTo(W, Y(gy)); ctx.stroke(); }
+  ctx.fillStyle = '#5c6a80'; ctx.font = '11px system-ui';
+  ctx.fillText(`격자 ${step * 100} cm · 시작점 기준`, 8, H - 8);
+  const line = (p, color, w) => {
+    if (p.length < 2) return;
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath();
+    p.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.stroke();
+  };
+  line(gt, '#4fb3ff', 3); line(od, '#ff5fa2', 1.8);
+  // robot at start
+  ctx.fillStyle = '#e6ebf2'; ctx.beginPath(); ctx.arc(X(0), Y(0), 4, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#e6ebf2'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(0) + 16, Y(0)); ctx.stroke();
+  if (!t) { ctx.fillStyle = '#8592a6'; ctx.fillText('시험을 시작하면 궤적이 그려집니다', 12, 20); }
+  else { ctx.fillStyle = '#8592a6'; ctx.fillText(`#${t.id} ${trialLabel(t)}`, 12, 20); }
+}
+
+// ------------------------------------------------------------------ camera
+let streamOn = false;
+function updateStream() {
+  const want = currentPage() === 'calib' && currentTab() === 'camera';
+  if (want === streamOn) return;
+  streamOn = want;
+  $('cam-img').src = want ? '/api/camera/stream?w=960&t=' + Date.now() : '';
+}
+let boardShown = false, thumbsSig = '';
+function renderCamera(s) {
+  const c = s.camera;
+  const hasFrame = !!c.frame_size;
+  $('cam-none').hidden = hasFrame;
+  if (hasFrame && !$('cam-img').src.includes('stream')) { streamOn = false; updateStream(); }
+  const f = $('cam-found');
+  f.textContent = !hasFrame ? '영상 없음' : c.live_found ? '보드 찾음' : '보드 없음';
+  f.className = 'tag ' + (!hasFrame ? 'bad' : c.live_found ? 'ok' : '');
+  if (!boardShown) {
+    $('cb-cols').value = c.board.cols; $('cb-rows').value = c.board.rows; $('cb-sq').value = c.board.square_mm;
+    $('cam-topic').value = s.topics.camera.name;
+    boardShown = true;
+  }
+  $('cam-undist').checked = c.undistort;
+  $('cam-count').textContent = `${c.samples.length}장` + (c.samples.length < 10 ? ' / 권장 10+' : '');
+  $('cam-count').className = 'tag ' + (c.samples.length >= 10 ? 'ok' : 'warn');
+  const names = { x: '좌우', y: '상하', size: '거리', skew: '기울기' };
+  $('cov').innerHTML = Object.entries(c.coverage).map(([k, v]) =>
+    `<div class="cov-row"><span>${names[k]}</span><div class="cov-bar"><div class="${v >= 1 ? 'full' : ''}" style="width:${v * 100}%"></div></div><span>${fmt(v * 100, 0)}%</span></div>`).join('')
+    + (c.live_view ? `<div class="muted small">지금 보드: 좌우 ${fmt(c.live_view.x * 100, 0)}% · 상하 ${fmt(c.live_view.y * 100, 0)}% · 크기 ${fmt(c.live_view.size * 100, 0)}% · 기울기 ${fmt(c.live_view.skew * 100, 0)}%</div>` : '');
+  $('cam-calib').disabled = c.samples.length < 4 || !!c.busy;
+  $('cam-calib').textContent = c.busy ? '계산 중…' : '계산';
+
+  const sig = JSON.stringify(c.samples.map((x) => [x.file, x.error]));
+  if (sig !== thumbsSig) {
+    thumbsSig = sig;
+    const errs = c.samples.map((x) => x.error).filter((x) => x !== null);
+    const mean = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : null;
+    $('thumbs').innerHTML = c.samples.length ? c.samples.map((x, i) => {
+      const bad = mean !== null && x.error > 2 * mean && x.error > 0.5;
+      return `<div class="thumb ${bad ? 'bad' : ''}"><img loading="lazy" src="/api/camera/thumb?i=${i}&f=${encodeURIComponent(x.file)}">
+        <button class="x" data-cdel="${i}" title="삭제">✕</button>
+        <div class="meta"><span>${i + 1}. ${x.source === 'folder' ? '폴더' : '캡처'}</span><span>${x.error !== null ? fmt(x.error, 3) + ' px' : ''}</span></div></div>`;
+    }).join('') : '<p class="muted small">아직 없습니다. 보드가 초록으로 잡히면 캡처하세요.</p>';
+  }
+  const r = c.result;
+  if (r) {
+    const K = r.K;
+    const q = r.rms < 0.5 ? 'ok' : r.rms < 1 ? 'warn' : 'bad';
+    $('cam-result').innerHTML = `
+      <div class="big-pair"><div><div class="lbl">RMS 재투영 오차</div><div class="big">${fmt(r.rms, 3)}<small> px</small></div>
+      <span class="tag ${q}">${q === 'ok' ? '좋음' : q === 'warn' ? '보통' : '다시 찍기'}</span></div>
+      <div><div class="lbl">해상도 · 화각</div><div class="big" style="font-size:18px">${r.width}×${r.height}</div><div class="delta">${fmt(r.fov_deg[0], 1)}° × ${fmt(r.fov_deg[1], 1)}°</div></div></div>
+      <dl class="kv"><dt>fx, fy</dt><dd>${fmt(K[0][0], 2)}, ${fmt(K[1][1], 2)}</dd><dt>cx, cy</dt><dd>${fmt(K[0][2], 2)}, ${fmt(K[1][2], 2)}</dd>
+      <dt>왜곡 k1 k2 p1 p2 k3</dt><dd>${r.D.map((v) => fmt(v, 4)).join('  ')}</dd>
+      <dt>사진 · 보드</dt><dd>${r.views}장 · ${r.board.cols}×${r.board.rows}, ${r.board.square_mm} mm · ${r.time}</dd></dl>`;
+  }
+  $('cam-save').disabled = !r;
+  const saved = S && S.calib_file;
+  $('cam-saved').textContent = r ? `저장 위치: ${c.dir}/front_camera.yaml (+ camera_matrix.npy, dist_coeffs.npy)` : '';
+}
+$('cam-capture').onclick = (e) => act(e.target, () => api('/api/camera/capture'), (n) => `캡처 ${n}장째`);
+$('cam-topic-set').onclick = (e) => act(e.target, () => api('/api/camera/topic', { topic: $('cam-topic').value.trim() }), '카메라 토픽 변경').then(() => { streamOn = false; updateStream(); });
+$('cb-apply').onclick = (e) => act(e.target, () => api('/api/camera/board', { cols: Number($('cb-cols').value), rows: Number($('cb-rows').value), square_mm: Number($('cb-sq').value) }), '보드 설정 적용');
+$('cam-load').onclick = (e) => act(e.target, () => api('/api/camera/load_dir', { path: $('cam-dir').value.trim() }), (r) => `${r.added}장 추가, ${r.missed}장 실패`);
+$('cam-calib').onclick = (e) => act(e.target, () => api('/api/camera/calibrate'), (r) => `RMS ${r.rms.toFixed(3)} px`);
+$('cam-clear').onclick = (e) => { if (confirmInline(e.target)) act(e.target, () => api('/api/camera/clear'), '모두 지웠습니다'); };
+$('cam-save').onclick = (e) => act(e.target, () => api('/api/camera/save'), (p) => '저장: ' + p);
+$('cam-undist').onchange = (e) => act(null, () => api('/api/camera/undistort', { on: e.target.checked }));
+$('thumbs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cdel]'); if (!b) return;
+  act(b, () => api('/api/camera/delete', { index: Number(b.dataset.cdel) }));
+});
+// two-click confirm without a modal dialog
+function confirmInline(btn) {
+  if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; return true; }
+  btn.dataset.label = btn.textContent; btn.dataset.armed = '1'; btn.textContent = '한 번 더 누르면 삭제';
+  setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 3000);
+  return false;
+}
+
+// ------------------------------------------------------------------ imu
+const gyroHist = [];
+function imuHistory(s) {
+  if (s.imu) { gyroHist.push(s.imu.gyro[2]); if (gyroHist.length > 150) gyroHist.shift(); }
+}
+let imuTopicShown = false;
+function renderImu(s) {
+  const t = s.topics.imu;
+  if (!imuTopicShown) { $('imu-topic').value = t.name; imuTopicShown = true; }
+  $('imu-hz').textContent = t.age !== null && t.age < 1.5 ? fmt(t.hz, 0) + ' Hz' : '데이터 없음';
+  $('imu-hz').className = 'tag ' + (t.age !== null && t.age < 1.5 ? 'ok' : 'bad');
+  const m = s.imu;
+  $('imu-live').innerHTML = m ? `
+    <dt>gyro</dt><dd>${m.gyro.map((v) => fmt(v, 3)).join(', ')}</dd>
+    <dt>accel</dt><dd>${m.accel.map((v) => fmt(v, 2)).join(', ')} · |a| ${fmt(Math.hypot(...m.accel), 3)}</dd>
+    <dt>yaw</dt><dd>${fmt(deg(m.yaw), 1)}°</dd>` : `<dt>상태</dt><dd>${esc(t.name)} 를 받지 못함 (실물 로봇에서 pinky_imu_bno055 실행 필요)</dd>`;
+  drawSpark();
+  const ic = s.imu_calib;
+  $('imu-sample').disabled = ic.sampling || !m;
+  const r = ic.result;
+  if (r) {
+    const gq = Math.abs(r.accel_norm_error_pct) < 2 ? 'ok' : Math.abs(r.accel_norm_error_pct) < 5 ? 'warn' : 'bad';
+    $('imu-result').innerHTML = `<dl class="kv">
+      <dt>|a| (9.807)</dt><dd><span class="tag ${gq}">${fmt(r.accel_norm, 3)} m/s² (${r.accel_norm_error_pct >= 0 ? '+' : ''}${fmt(r.accel_norm_error_pct, 2)}%)</span></dd>
+      <dt>기울기</dt><dd>${fmt(r.tilt_deg, 2)}°</dd>
+      <dt>gyro bias</dt><dd>${r.gyro_bias.map((v) => fmt(v, 4)).join(', ')}</dd>
+      <dt>gyro 노이즈 σ</dt><dd>${r.gyro_std.map((v) => fmt(v, 4)).join(', ')}</dd>
+      <dt>accel 노이즈 σ</dt><dd>${r.accel_std.map((v) => fmt(v, 3)).join(', ')}</dd>
+      <dt>표본</dt><dd>${r.n}개 / ${fmt(r.seconds, 0)} s · ${r.time}</dd></dl>`;
+  }
+  $('imu-save').disabled = !r;
+  const rot = s.odometry.trials.filter((x) => x.kind === 'rotate' && x.gyro_unit);
+  if (rot.length) {
+    const u = rot[rot.length - 1];
+    const g = u.gyro_unit;
+    $('imu-unit').innerHTML = `<dl class="kv"><dt>시험</dt><dd>#${u.id} ${trialLabel(u)}</dd>
+      <dt>gyro z / odom ω</dt><dd>${fmt(g.ratio, 2)} (${g.n} 표본)</dd>
+      <dt>판정</dt><dd><span class="tag ${g.unit === 'rad/s' ? 'ok' : 'warn'}">${g.unit}</span> ${g.unit === 'deg/s' ? '— rad/s로 바꿔야 sensor_msgs/Imu 규약에 맞음' : ''}</dd>
+      <dt>방향</dt><dd>${g.sign_ok ? '같음 (반시계 +)' : '<span class="tag bad">반대</span> IMU 장착 방향 확인'}</dd>
+      <dt>IMU 회전각</dt><dd>${trialVal(u, u.imu)} (odom ${trialVal(u, u.odom)})</dd></dl>`;
+  }
+}
+function drawSpark() {
+  const cv = $('imu-spark'); const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = 90;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#5c6a80'; ctx.font = '11px system-ui'; ctx.fillText('gyro z (최근 30 s)', 8, 14);
+  if (gyroHist.length < 2) return;
+  const m = Math.max(0.05, ...gyroHist.map(Math.abs));
+  ctx.strokeStyle = '#243044'; ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+  ctx.strokeStyle = '#f5b942'; ctx.lineWidth = 1.5; ctx.beginPath();
+  gyroHist.forEach((v, i) => { const x = i / 149 * W, y = H / 2 - v / m * (H / 2 - 8); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.stroke();
+}
+$('imu-topic-set').onclick = (e) => act(e.target, () => api('/api/imu/topic', { topic: $('imu-topic').value.trim() }), 'IMU 토픽 변경');
+$('imu-sample').onclick = (e) => {
+  const sec = Number($('imu-sec').value);
+  const t0 = Date.now();
+  const timer = setInterval(() => { $('imu-bar').style.width = Math.min(100, (Date.now() - t0) / (sec * 10)) + '%'; }, 100);
+  act(e.target, () => api('/api/imu/sample', { seconds: sec }), '정지 측정 완료').finally(() => { clearInterval(timer); $('imu-bar').style.width = '0'; });
+};
+$('imu-save').onclick = (e) => act(e.target, () => api('/api/imu/save'), (p) => '저장: ' + p);
+
+// ------------------------------------------------------------------ global keys
+$('estop').onclick = () => act(null, () => api('/api/estop'), '비상 정지');
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); $('estop').click(); }
+  if (e.key === 'c' && currentPage() === 'calib' && currentTab() === 'camera') $('cam-capture').click();
+});
+
+// ------------------------------------------------------------------ start
+const [p0, t0] = (location.hash.slice(1) || 'calib/odom').split('/');
+show(TITLES[p0] ? p0 : 'calib', t0);
+connect();
