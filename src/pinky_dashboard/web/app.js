@@ -263,30 +263,19 @@ function drawMap(s) {
     const wn = /^waiting_(\d+)$/.exec(z.name);
     ctx.fillText(z.name === 'pickup' ? '픽업 (1대씩)' : wn ? '대기 ' + wn[1] : z.name, v.X(x0) + 4, v.Y(y1) + 13);
   });
-  // 교통 정리: the one-robot aisle (outline, in the colour of the robot using it) and the gates beside its entrance
-  const tr = s.fleet.traffic || {};
-  const aisle = (MAP.lanes || {}).aisle;
-  if (aisle) {
-    const [x0, y0, x1, y1] = aisle;
-    const own = tr.owner ? s.robots.find((r) => r.id === tr.owner) : null;
-    const col = own ? own.color : '#8592a6';
-    ctx.strokeStyle = col + (own ? 'dd' : '77'); ctx.lineWidth = own ? 2 : 1; ctx.setLineDash([6, 4]);
-    ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
-    ctx.setLineDash([]);
-    ctx.fillStyle = col; ctx.font = '600 10px system-ui';
-    ctx.fillText(own ? `통로 · ${own.name} 사용 중` : '통로 (1대씩)', v.X(x0) + 4, v.Y((y0 + y1) / 2) + 4);
-  }
-  Object.entries(MAP.gates || {}).forEach(([n, g]) => {
-    const [x0, y0, x1, y1] = g.rect;
-    const user = s.robots.find((r) => r.traffic && r.traffic.role === 'gate' && r.traffic.gate === n);
+  // give-way pockets (교통 정리): grey dashed, filled in the colour of the robot using one
+  const ep = s.fleet.traffic && s.fleet.traffic.episode;
+  Object.entries(MAP.yield || {}).forEach(([n, y]) => {
+    const [x0, y0, x1, y1] = y.rect;
+    const user = ep && ep.spot === n ? s.robots.find((r) => r.id === ep.yield) : null;
     const col = user ? user.color : '#8592a6';
     ctx.fillStyle = col + (user ? '40' : '1a'); ctx.strokeStyle = col + 'cc'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
     ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
     ctx.setLineDash([]);
-    ctx.fillStyle = col; ctx.font = '600 10px system-ui';
-    const below = (y0 + y1) / 2 < (aisle ? (aisle[1] + aisle[3]) / 2 : 0);
-    ctx.fillText('입구 대기 ' + n.replace('gate_', ''), v.X(x0) + 2, below ? v.Y(y0) + 11 : v.Y(y1) - 3);
+    ctx.save(); ctx.fillStyle = col; ctx.font = '600 10px system-ui';
+    ctx.translate(v.X(x1) + 3, v.Y((y0 + y1) / 2)); ctx.rotate(Math.PI / 2); ctx.textAlign = 'center';
+    ctx.fillText('양보 ' + y.table, 0, 0); ctx.restore();
   });
   ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
@@ -396,12 +385,8 @@ function renderMonitor(s) {
   const tr = s.fleet.traffic;
   if (tr && tr.available) {
     const last = tr.events.length ? tr.events[tr.events.length - 1] : null;
-    const what = tr.owner
-      ? `통로: <b>${esc(robotName(tr.owner))}</b> 사용 중${tr.waiting.length ? ' · ' + tr.waiting.map((w) => `<b>${esc(robotName(w))}</b> 입구 대기`).join(' · ') : ''}`
-      : tr.waiting.length ? tr.waiting.map((w) => `<b>${esc(robotName(w))}</b> 입구 대기`).join(' · ')
-      : last ? `<span class="muted small">${esc(last.t)} ${esc(last.text)}</span>` : '<span class="muted small">통로 비어 있음</span>';
-    items.push(`<div class="item traffic ${tr.waiting.length ? 'warn' : ''}"><label><input type="checkbox" id="traffic-on" ${tr.enabled ? 'checked' : ''}> 교통 정리</label>
-      ${what}</div>`);
+    items.push(`<div class="item traffic ${tr.episode ? 'warn' : ''}"><label><input type="checkbox" id="traffic-on" ${tr.enabled ? 'checked' : ''}> 교통 정리</label>
+      ${tr.episode ? `<b>양보 중</b> · ${esc(robotName(tr.episode.yield))} → ${tr.episode.spot ? esc(tr.episode.spot.replace('yield_', '')) + ' 옆' : '제자리'}` : last ? `<span class="muted small">${esc(last.t)} ${esc(last.text)}</span>` : ''}</div>`);
   }
   const d = s.fleet.min_distance;
   if (d !== null && d !== undefined) {
@@ -444,9 +429,10 @@ function renderMonitor(s) {
       <dt>최근접 장애물</dt><dd>${r.scan && r.scan.min !== null ? fmt(r.scan.min, 2) + ' m' : '—'}</dd>`;
     const tour = r.procs.serve_tour;
     const t = r.traffic;
-    const tt = !t ? '' : t.role === 'owner' ? '통로 사용 중 (다른 로봇은 입구에서 대기)'
-      : t.role === 'gate' ? (t.phase === 'to_gate' ? `입구 대기 ${(t.gate || '').replace('gate_', '')} 자리로 이동 — ${t.with} 통로 사용 중`
-                                                   : `입구 대기: ${t.with}이(가) 통로에서 나오길 기다림`) : '';
+    const tt = !t ? '' : t.role === 'yield'
+      ? (t.mode === 'pocket' ? `양보: ${t.table} 옆 모서리 — ${{ to_pocket: '들어가는 중', parked: `${t.with} 지나가길 기다림`, backing: '후진해 나오는 중' }[t.phase] || t.phase}`
+                             : `양보: 제자리에서 ${t.with} 지나가길 기다림`)
+      : t.role === 'pause' ? `잠시 멈춤: ${t.with}이(가) 양보 자리로 들어가는 중` : `${t.with}이(가) 비켜 줌 — 지나가는 중`;
     q('task').innerHTML = (tt ? `<div class="traffic-note">${esc(tt)}</div>` : '')
       + esc(tour && tour.state === 'running' ? '서빙 투어: ' + (tour.last || '') : tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}` : '진행 중인 작업 없음');
     q('nocam').hidden = r.topics.camera.age !== null && r.topics.camera.age < 1.5;

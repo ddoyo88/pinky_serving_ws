@@ -392,8 +392,8 @@ def main(argv=None):
         viewer = mujoco.viewer.launch_passive(physics.model, physics.data)
 
         def place():
-            viewer.cam.lookat[:] = [0.9, 0.6, 0]       # middle of the 1800 x 1200 cafe
-            viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 2.8, 90, -60
+            viewer.cam.lookat[:] = [1.2, 0.9, 0]
+            viewer.cam.distance, viewer.cam.azimuth, viewer.cam.elevation = 3.6, 90, -60
             viewer.opt.geomgroup[1] = 0
         place()
     tick = 0

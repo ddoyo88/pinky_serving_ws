@@ -37,7 +37,7 @@ CATALOG = [
     {'id': 'rviz', 'name': 'RViz', 'kind': 'service',
      'desc': '이 로봇의 domain에서 Nav2 화면 (지도 · 경로 · 라이다).', 'options': []},
     {'id': 'serve_tour', 'name': '서빙 투어', 'kind': 'task',
-     'desc': 'Nav2로 픽업 → 테이블(통로 가운데에서 서빙, 제자리 회전 후 앞으로 나옴)을 돌고 이 로봇의 대기존에서 끝남. 통로는 한 대씩 — 교통 정리가 켜져 있으면 입구에서 기다림. 정지 오차 표를 남김. Nav2가 먼저 떠 있어야 함.',
+     'desc': 'Nav2로 픽업 → 테이블 → 순환 출구를 돌고 이 로봇의 대기존에서 끝남. 정지 오차 표를 남김. Nav2가 먼저 떠 있어야 함.',
      'options': [{'key': 'stops', 'label': '정지 위치 (비우면 전체)', 'type': 'text', 'default': '',
                   'placeholder': 'pickup serve_T1 waiting_1'}]},
 ]

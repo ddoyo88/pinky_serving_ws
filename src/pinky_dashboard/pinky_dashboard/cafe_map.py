@@ -46,7 +46,7 @@ def load(share=None):
             'field': [v / 1000 for v in layout['field']['size']],
             'tables': tables, 'zones': zones,
             'poses': {n: {'x': p['x'], 'y': p['y'], 'yaw': p['yaw']} for n, p in poses.items()},
-            'gates': pose_file.get('gates', {}),        # where a robot waits at the aisle entrance (traffic)
+            'yield': pose_file.get('yield', {}),        # give-way pockets (traffic)
             'lanes': pose_file.get('lanes', {}),        # one-robot sections (traffic)
             'footprint': footprint,
             'source': os.fspath(share / 'maps' / 'cafe.yaml'),

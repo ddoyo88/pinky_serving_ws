@@ -182,7 +182,7 @@ class RobotNode(Node):
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.goal_handle = None
         self.nav_target = None          # name of the place the dashboard sent this robot to
-        # traffic (pinky_dashboard.traffic): hold = '' (go) / 'gate:<gate>' (waiting at the aisle entrance). serve_tour listens and
+        # traffic (pinky_dashboard.traffic): hold = '' (go) / 'wait' / 'yield:<pocket>'. serve_tour listens and
         # pauses its tour while held; latched so a tour started later still sees it.
         self.hold = ''
         self.hold_pub = self.create_publisher(String, 'traffic/hold', QoSProfile(

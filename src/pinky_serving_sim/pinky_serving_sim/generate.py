@@ -89,14 +89,15 @@ def write_poses(lay, path):
             f'# turning diameter with tray: {turn_diameter(lay.raw) * 1000:.0f} mm\n')
     data = {'poses': poses}
     if lay.routes:
-        text += '# routes: after a serving stop, go to these poses one by one\n'
+        text += '# routes: after a serving stop, go to these poses one by one (straight ahead past the chairs, corner of this aisle, corner of the other aisle, its west end)\n'
         data['routes'] = lay.routes
+    if lay.yield_spots:
+        text += ('# yield: pockets where one robot gives way (pinky_dashboard traffic). Drive in from `entry` (the loop corner),\n'
+                 '#   back out `back` m to it; margin = costmap clearance left on each side (corner turning circle / wall)\n')
+        data['yield'] = lay.yield_spots
     if lay.lanes:
-        text += '# lanes: one-robot sections [x0, y0, x1, y1] — one robot at a time (pinky_dashboard traffic)\n'
+        text += '# lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass\n'
         data['lanes'] = lay.lanes
-    if lay.gates:
-        text += '# gates: where the other robot waits at the aisle entrance (gate_N = robot using waiting_N), footprint rect\n'
-        data['gates'] = lay.gates
     path.write_text(text + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
 
@@ -107,7 +108,7 @@ def draw_preview(lay, path):
     from matplotlib.patches import Circle, Polygon, Rectangle
 
     fw, fh = lay.field
-    fig, ax = plt.subplots(figsize=(10, 10 * (fh + 0.16) / (fw + 0.43) + 0.6))
+    fig, ax = plt.subplots(figsize=(10, 7.8))
     ax.add_patch(Rectangle((0, 0), fw, fh, fc='#f6f3ee', ec='none'))
     for b in lay.boxes:
         if b.name.startswith('doosan_link2') or b.name.startswith('doosan_gripper') or b.name == 'doosan_link1':
@@ -123,20 +124,21 @@ def draw_preview(lay, path):
         ax.text(x, y, name, ha='center', va='center', fontsize=12, weight='bold')
     fp = footprint(lay.raw)
     for name, (x, y, yaw) in lay.poses.items():
-        if name == 'aisle_mouth':
+        if name.startswith('yield_'):
+            ax.text(x, y, 'yield', ha='center', va='center', fontsize=7, color='#555', rotation=90)
+        if name.startswith(('loop_', 'clear_')):
             ax.plot(x, y, 'o', color='#2a7', ms=4)
             continue
         c, s = math.cos(yaw), math.sin(yaw)
         pts = [(x + c * px - s * py, y + s * px + c * py) for px, py in fp]
         ax.add_patch(Polygon(pts, closed=True, fc='none', ec='#d0307a', lw=1.2))
         ax.annotate('', (x + 0.09 * c, y + 0.09 * s), (x, y), arrowprops=dict(arrowstyle='->', color='#d0307a'))
-    for name, (x0, y0, x1, y1) in lay.lanes.items():   # one robot at a time
-        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fc='none', ec='#2a7', lw=1.2, ls='--'))
-        ax.text(x1 - 0.02, (y0 + y1) / 2 + 0.02, f'{name} {round((y1 - y0) * 1000)} (1 robot)', ha='right',
-                va='bottom', fontsize=8, color='#2a7')
-    for name in lay.gates:
-        x, y, _ = lay.poses[name]
-        ax.text(x - 0.08, y, name, ha='center', va='center', fontsize=7, color='#555')
+    if lay.routes:   # the loop: one aisle east, down/up the east passage, the other aisle west
+        P = lay.poses
+        lo, hi = P['loop_east_lo'], P['loop_east_hi']
+        for a_, b_ in ((P['loop_west_lo'], lo), (lo, hi), (hi, P['loop_west_hi'])):
+            ax.annotate('', b_[:2], a_[:2], arrowprops=dict(arrowstyle='<->', color='#2a7', lw=1.4, ls='--'))
+        ax.text(lo[0] - 0.05, (lo[1] + hi[1]) / 2, 'loop', rotation=90, ha='right', va='center', fontsize=8, color='#2a7')
     z = lay.raw['zones']
     for name in z:
         x0, y0, x1, y1 = [v / 1000 for v in z[name]['rect']]
@@ -144,6 +146,12 @@ def draw_preview(lay, path):
         ax.text((x0 + x1) / 2, y1 + 0.03, label, ha='center', va='bottom', fontsize=8)
     a = lay.raw['doosan_arm']
     ax.text(a['base'][0] / 1000, a['base'][1] / 1000 + 0.12, 'Doosan\narm', ha='center', fontsize=8)
+    if lay.routes:
+        lo, hi = lay.poses['loop_east_lo'], lay.poses['loop_east_hi']
+        ax.text(lo[0], lo[1] - 0.26, f'Ø{turn_diameter(lay.raw) * 1000:.0f}', ha='center', fontsize=8, color='#666')
+        for k in ('lo', 'hi'):
+            x0, y0, _, y1 = lay.lanes[f'aisle_{k}']
+            ax.text(x0, (y0 + y1) / 2 + 0.02, f'aisle {round((y1 - y0) * 1000)}', va='bottom', fontsize=8, color='#555')
     ax.set_xlim(-0.35, fw + 0.08)
     ax.set_ylim(-0.08, fh + 0.08)
     ax.set_aspect('equal')
@@ -169,10 +177,8 @@ def main():
     write_poses(lay, PKG_DIR / 'config' / 'poses.yaml')
     n = update_nav2_footprint(lay, PKG_DIR / 'params' / 'cafe_nav2_params.yaml')
     print(f'nav2 footprint ({n} costmaps): {footprint(lay.raw)} · turn Ø{turn_diameter(lay.raw) * 1000:.0f} mm')
-    chk = lay.raw.get('_checks', {})
-    if 'aisle_turn_margin_mm' in chk:
-        print(f"aisle {lay.lanes['aisle']} · turning on its centre line leaves {chk['aisle_turn_margin_mm']} mm "
-              'each side (after padding)')
+    if lay.routes:
+        print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, clearance {lay.loop_margin * 1000:.0f} mm (wall and chairs, after padding)')
     print(f'world: {len(lay.boxes)} models · map {RES} m/px · poses: {", ".join(lay.poses)}')
     if not a.no_preview:
         (ws / 'docs' / 'assets').mkdir(parents=True, exist_ok=True)

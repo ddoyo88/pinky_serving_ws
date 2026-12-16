@@ -1,114 +1,97 @@
-"""교통 정리: the aisle holds one robot at a time; the other waits at the aisle entrance.
+"""교통 정리: when the two robots are about to meet head-on, one gives way in a corner pocket.
 
-The cafe has one aisle between the two rows of tables (560 mm: room for one robot to turn round,
-not for two to pass). The manager gives the aisle to one robot at a time:
+The aisles (470 mm) and the east passage hold one robot (turning circle 430 mm), so two robots that
+meet there cannot pass. The manager compares the robots' Nav2 plans (the next AHEAD metres): if each plan
+runs into the other robot (head-on), or they come within CONFLICT_D of each other ahead of both robots in
+opposite or crossing directions, it starts a give-way episode:
 
-  * A robot owns the aisle from when it is granted entry until it has left (its pose is outside the
-    aisle and its path no longer goes in).
-  * A robot whose next AHEAD metres of path (Nav2 plan + the rest of its serve tour, topic
-    traffic/route) go into the aisle while the other robot owns it is held: its goal is cancelled
-    and it drives to its own gate (poses.yaml `gates`, gate_N for the robot using waiting_N), beside
-    the aisle entrance and clear of the centre line so the robot coming out can pass.
-    serve_tour sees the hold (topic traffic/hold) and pauses its tour instead of failing the stop.
-  * When the aisle is free, the waiting robot gets it and goes on: serve_tour re-sends its goal;
-    a dashboard command is re-sent here.
+Where they would meet decides what happens:
 
-Everything runs in the dashboard, which sees both robots (they are in different ROS domains, so
-they cannot coordinate themselves).
+  In a one-robot section (poses.yaml `lanes`: the aisles and the east passage) — their plans run along
+  each other there in opposite directions:
+  1. The robot further inside — nearer the corner pocket by T2 or T4 (poses.yaml `yield`) — gives way:
+     its goal is cancelled and it drives into that pocket (Nav2, forwards). serve_tour sees the hold
+     (topic traffic/hold) and pauses its tour instead of failing the stop.
+  2. The other robot, if it is near that pocket's entry, waits in place until the first one is in.
+  3. When the other robot is clear of the path the first one was about to take (its next CLEAR_PATH
+     metres, and the pocket entry), the first one backs out to the corner (Nav2 BackUp) and resumes:
+     serve_tour re-sends its goal; a dashboard command is re-sent here.
+
+  In the open west side (pickup, waiting zones, aisle mouths): there is room to pass, so the robot
+  further from the meeting point just stops where it is until the other has gone by.
+
+Everything runs in the dashboard, which sees both robots (they are in different
+ROS domains, so they cannot coordinate themselves).
 """
 import collections
 import math
 import threading
 import time
 
+import numpy as np
+
 TICK = 0.25
-AHEAD = 1.0           # m of path checked for "goes into the aisle"
-ENTRY = 0.25          # m west of the aisle, on the centre line, that already counts as in it (T1/T4 stop)
-CENTRE = 0.15         # half-width of that entry band (the gates are further out)
-GATE_TIMEOUT = 60.0
-RELEASE = 1.0         # s out of the aisle (and not going back in) before it is given up
+NEAR = 2.5            # m: robots further apart are not checked
+AHEAD = 2.0           # m of each plan compared
+CONFLICT_D = 0.40     # m: plans closer than this...
+OPPOSED = 0.3         # ...with direction cosine below this (head-on / crossing; above = following)
+PAUSE_R = 1.2         # m: the other robot waits while the first drives in, if this close to the entry
+CLEAR_D = 0.5         # m: clear = this far from the yielder's path and the pocket entry
+CLEAR_PATH = 1.2      # m of the yielder's path checked (its far end may be near the other robot's waiting zone)
+AHEAD_MIN = 0.15      # m: a crossing counts only if it is at least this far ahead on both plans
+CLEAR_AHEAD = 1.0     # m of the passing robot's plan that must be clear too
+POCKET_TIMEOUT = 90.0
+CLEAR_TIMEOUT = 180.0
+COOLDOWN = 6.0
+
+
+def _arc(pts):
+    """Distance along a polyline to each of its points."""
+    if len(pts) < 2:
+        return np.zeros(len(pts))
+    return np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))))
+
+
+def _direction(pts, i):
+    a, b = pts[max(i - 1, 0)], pts[min(i + 1, len(pts) - 1)]
+    v = b - a
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-6 else None
 
 
 class Traffic:
     def __init__(self, fleet):
         self.fleet = fleet
         info = fleet.map['info'] if fleet.map else {}
-        self.aisle = (info.get('lanes') or {}).get('aisle')
-        self.gates = info.get('gates') or {}
+        self.spots = info.get('yield', {})
         self.poses = info.get('poses', {})
-        self.enabled = bool(self.aisle and self.gates)
-        self.owner = None                   # robot node that has the aisle
+        self.lanes = info.get('lanes', {})
+        self.enabled = bool(self.spots)
+        self.episode = None
+        self.cool_until = 0.0
         self.events = collections.deque(maxlen=40)
         self.lock = threading.Lock()
         threading.Thread(target=self.loop, daemon=True, name='traffic').start()
 
     # ------------------------------------------------------------------ public
     def set_enabled(self, on):
-        if on and not (self.aisle and self.gates):
-            raise RuntimeError('poses.yaml 에 lanes.aisle / gates 가 없습니다 (generate 다시 실행)')
-        with self.lock:
-            self.enabled = bool(on)
-            if not on:                       # let everybody go
-                for n in self.fleet.nodes.values():
-                    if self.waiting(n):
-                        self.grant(n, note=False)
-                    n.traffic = None
-                self.owner = None
-        self.event('교통 정리 켬' if on else '교통 정리 끔')
+        if on and not self.spots:
+            raise RuntimeError('poses.yaml 에 yield(양보 자리)가 없습니다 (generate 다시 실행)')
+        self.enabled = bool(on)
+        self.event('교통 정리 켬' if on else '교통 정리 끔 (진행 중인 양보는 끝까지 함)')
         return self.enabled
 
     def state(self):
-        return {'enabled': self.enabled, 'available': bool(self.aisle and self.gates),
-                'owner': self.owner.robot['id'] if self.owner else None,
-                'waiting': [n.robot['id'] for n in self.fleet.nodes.values() if self.waiting(n)],
+        e = self.episode
+        return {'enabled': self.enabled, 'available': bool(self.spots),
+                'episode': e and {'yield': e['y'].robot['id'], 'pass': e['x'].robot['id'], 'mode': e['mode'],
+                                  'spot': e['spot'], 'since': e['start']},
                 'events': list(self.events)}
 
     def busy(self, node):
-        return self.waiting(node)
+        return bool(node.traffic and node.traffic.get('role') in ('yield', 'pause'))
 
-    # ------------------------------------------------------------------ geometry
-    def inside(self, x, y):
-        """In the aisle, or in the band just west of it on the centre line (a robot serving T1/T4
-        stands there with its body in the aisle)."""
-        x0, y0, x1, y1 = self.aisle
-        return (x0 <= x <= x1 and y0 <= y <= y1) or (x0 - ENTRY <= x <= x0 and abs(y - (y0 + y1) / 2) <= CENTRE)
-
-    def in_aisle(self, pose):
-        return pose is not None and self.inside(pose[0], pose[1])
-
-    def path_enters(self, pts):
-        return any(self.inside(x, y) for x, y in pts[1:])
-
-    def gate_of(self, node):
-        w = node.robot.get('waiting', '')
-        name = 'gate_' + w.rsplit('_', 1)[-1] if w.startswith('waiting_') else None
-        return name if name in self.gates else next(iter(self.gates), None)
-
-    # ------------------------------------------------------------------ robots
-    def touring(self, node):
-        fleet = getattr(self, 'fleet', None)
-        return bool(fleet and fleet.procs.running(node.robot['id'], 'serve_tour'))
-
-    def plan_of(self, node, pose, ahead=None):
-        """Nav2 plan + the rest of the serve tour (serve_tour sends one stop at a time)."""
-        return node.remaining_plan(pose, ahead, route=self.touring(node))
-
-    def active(self, node):
-        """Driving, or on a tour between two goals."""
-        return node.nav['state'] == 'navigating' or (self.touring(node) and bool(getattr(node, 'route', None)))
-
-    def wants(self, node, pose):
-        return pose is not None and self.active(node) and self.path_enters(self.plan_of(node, pose, AHEAD))
-
-    @staticmethod
-    def waiting(node):
-        return bool(node.traffic and node.traffic.get('role') == 'gate')
-
-    def distance_to_entry(self, pose):
-        x0, y0, _, y1 = self.aisle
-        return math.hypot(pose[0] - x0, pose[1] - (y0 + y1) / 2)
-
-    # ------------------------------------------------------------------ loop
+    # ------------------------------------------------------------------ internals
     def event(self, text, nodes=(), level='info'):
         self.events.append({'t': time.strftime('%H:%M:%S'), 'text': text, 'level': level})
         for n in nodes:
@@ -119,93 +102,245 @@ class Traffic:
             time.sleep(TICK)
             try:
                 with self.lock:
-                    if self.enabled:
-                        self.tick()
+                    self.tick()
             except Exception as error:       # keep the manager alive; show what went wrong
                 self.event(f'오류: {error}', level='warn')
                 time.sleep(2.0)
 
     def tick(self):
+        if self.episode:
+            self.advance()
+            return
+        if not self.enabled or time.time() < self.cool_until:
+            return
         nodes = list(self.fleet.nodes.values())
-        poses = {n.robot['id']: n.map_pose() for n in nodes}
-        # 1. the owner gives the aisle back once it is out and not going back in
-        o = self.owner
-        if o is not None:
-            p = poses[o.robot['id']]
-            if self.in_aisle(p) or self.wants(o, p):
-                o.traffic.pop('_out', None)
-            elif time.time() - o.traffic.setdefault('_out', time.time()) >= RELEASE:
-                self.event(f'{o.robot["name"]} 통로에서 나옴', (o,))
-                o.traffic = None
-                self.owner = None
-        # 2. a free aisle goes first to the robot waiting at its gate
-        if self.owner is None:
-            queue = sorted((n for n in nodes if self.waiting(n)), key=lambda n: n.traffic['since'])
-            if queue:
-                self.grant(queue[0])
-        # 3. otherwise to a robot inside it or on its way in (the one nearest the entrance first)
-        if self.owner is None:
-            inside = [n for n in nodes if self.in_aisle(poses[n.robot['id']])]
-            coming = [n for n in nodes if self.wants(n, poses[n.robot['id']])]
-            first = inside or sorted(coming, key=lambda n: self.distance_to_entry(poses[n.robot['id']]))
-            if first:
-                self.owner = first[0]
-                self.owner.traffic = {'role': 'owner', 'since': time.time()}
-                self.event(f'{self.owner.robot["name"]} 통로 들어감', (self.owner,))
-                if len(inside) > 1:
-                    self.event('두 로봇이 모두 통로 안에 있음 — 한 대를 밖으로 보내세요', inside, 'warn')
-        # 4. anyone else heading in waits at its gate
-        for n in nodes:
-            if n is self.owner or self.waiting(n):
+        for i, a in enumerate(nodes):
+            for b in nodes[i + 1:]:
+                hit = self.conflict(a, b)
+                if hit:
+                    self.begin(a, b, hit)
+                    return
+
+    def touring(self, node):
+        fleet = getattr(self, 'fleet', None)
+        return bool(fleet and fleet.procs.running(node.robot['id'], 'serve_tour'))
+
+    def plan_of(self, node, pose, ahead=None):
+        """Nav2 plan + the rest of the serve tour (serve_tour sends one corner at a time)."""
+        return node.remaining_plan(pose, ahead, route=self.touring(node))
+
+    def active(self, node):
+        """Driving, or on a tour between two goals (e.g. just served a table, next goal coming)."""
+        return node.nav['state'] == 'navigating' or (self.touring(node) and bool(getattr(node, 'route', None)))
+
+    def conflict(self, a, b):
+        pa, pb = a.map_pose(), b.map_pose()
+        if not (pa and pb) or not self.active(a) or not self.active(b):
+            return None
+        if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) > NEAR:
+            return None
+        A, B = np.array(self.plan_of(a, pa, AHEAD)), np.array(self.plan_of(b, pb, AHEAD))
+        if len(A) < 2 or len(B) < 2:
+            return None
+        # head-on: each plan runs into the other robot (gets closer to it than the robot is now)
+        gap = math.hypot(pa[0] - pb[0], pa[1] - pb[1])
+
+        def runs_into(P, other):
+            near = float(np.min(np.linalg.norm(P[1:] - np.array(other[:2]), axis=1)))
+            return near < CONFLICT_D and near < gap - 0.1
+        if runs_into(A, pb) and runs_into(B, pa):
+            return {'kind': 'head-on', 'at': ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2),
+                    'lane': self.opposed_lane(A, B)}
+        # crossing / merging ahead of both (not where they are now: a robot driving away is no conflict)
+        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
+        d[(_arc(A)[:, None] < AHEAD_MIN) | (_arc(B)[None, :] < AHEAD_MIN)] = np.inf
+        i, j = np.unravel_index(int(d.argmin()), d.shape)
+        if d[i, j] > CONFLICT_D:
+            return None
+        da, db = _direction(A, i), _direction(B, j)
+        if da is None or db is None or float(da @ db) > OPPOSED:     # same way = following, not a conflict
+            return None
+        return {'kind': 'crossing', 'at': (float(A[i][0]), float(A[i][1])), 'lane': self.opposed_lane(A, B)}
+
+    def opposed_lane(self, A, B):
+        """The lane where the two plans run along each other in opposite directions (they would meet
+        there, wherever their single closest points are), or None."""
+        if not getattr(self, 'lanes', None):
+            return None
+        d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
+        for i, j in zip(*np.nonzero(d < CONFLICT_D)):
+            lane = self.lane_at(A[i])
+            if not lane:
                 continue
-            p = poses[n.robot['id']]
-            if self.owner is not None and self.wants(n, p) and not self.in_aisle(p):
-                self.send_to_gate(n)
-        # 5. waiting robots: note arrival at the gate
-        for n in nodes:
-            t = n.traffic
-            if self.waiting(n) and t['phase'] == 'to_gate':
-                done = n.nav['state'] in ('succeeded', 'aborted', 'canceled') and time.time() - t['since'] > 1.5
-                if done or time.time() - t['since'] > GATE_TIMEOUT:
-                    t['phase'] = 'at_gate'
-                    ok = n.nav['state'] == 'succeeded'
-                    self.event(f'{n.robot["name"]} 입구 대기 자리에서 기다림' if ok else
-                               f'{n.robot["name"]}: 입구 대기 자리에 못 감 (Nav2 {n.nav["state"]}) — 그 자리에서 기다림',
-                               (n,), 'info' if ok else 'warn')
+            da, db = _direction(A, i), _direction(B, j)
+            if da is not None and db is not None and float(da @ db) < -0.5:
+                return lane
+        return None
 
-    # ------------------------------------------------------------------ actions
-    def send_to_gate(self, node):
-        gate = self.gate_of(node)
-        node.traffic = {'role': 'gate', 'gate': gate, 'phase': 'to_gate', 'since': time.time(),
-                        'with': self.owner.robot['name'],
-                        '_resume': {'target': node.nav_target, 'label': node.nav.get('target_label'),
-                                    'goal': node.nav.get('goal')}}
-        self.event(f'{self.owner.robot["name"]}이(가) 통로 사용 중 → {node.robot["name"]}은(는) 입구({gate})에서 대기',
-                   (node, self.owner))
-        node.set_hold(f'gate:{gate}')
-        time.sleep(0.3)                  # serve_tour sees the hold before its goal is cancelled
+    def lane_at(self, pt):
+        for name, (x0, y0, x1, y1) in self.lanes.items():
+            if x0 <= pt[0] <= x1 and y0 <= pt[1] <= y1:
+                return name
+        return None
+
+    def choose(self, pa, pb, at, lane=None):
+        """Who gives way, and where. Returns (a gives way?, pocket name or None, lane name or None)."""
+        lane = lane or self.lane_at(at)
+        if lane:                      # one-robot section: the robot nearer a corner pocket goes in there
+            sa, sb = self.nearest_spot(pa), self.nearest_spot(pb)
+            return (True, sa[0], lane) if sa[1] <= sb[1] else (False, sb[0], lane)
+        # open side: the robot further from the meeting point stops, the other goes on
+        da, db = math.hypot(pa[0] - at[0], pa[1] - at[1]), math.hypot(pb[0] - at[0], pb[1] - at[1])
+        return da >= db, None, None
+
+    def nearest_spot(self, pose):
+        best = None
+        for name, s in self.spots.items():
+            d = math.hypot(pose[0] - s['entry'][0], pose[1] - s['entry'][1])
+            if best is None or d < best[1]:
+                best = (name, d)
+        return best
+
+    @staticmethod
+    def saved_goal(node):
+        return {'target': node.nav_target, 'label': node.nav.get('target_label'), 'goal': node.nav.get('goal')}
+
+    def hold(self, node, value):
+        node.set_hold(value)
+        time.sleep(0.3)               # serve_tour sees the hold before its goal is cancelled
         node.cancel_all_goals()
-        time.sleep(0.3)
-        p = self.poses[gate]
-        try:
-            node.go_to(gate, (p['x'], p['y'], p['yaw']), f'입구 대기 {gate.rsplit("_", 1)[-1]}')
-        except Exception as error:
-            node.traffic['phase'] = 'at_gate'
-            self.event(f'{node.robot["name"]}: 입구 대기 자리로 못 보냄 ({error}) — 그 자리에서 기다림', (node,), 'warn')
 
-    def grant(self, node, note=True):
-        """Give the aisle to a waiting robot (note=False: just let it go) and let it go on."""
+    def begin(self, a, b, hit):
+        a_yields, spot, lane = self.choose(a.map_pose(), b.map_pose(), hit['at'], hit.get('lane'))
+        y, x = (a, b) if a_yields else (b, a)
+        mode = 'pocket' if spot else 'wait'
+        ypose = y.map_pose()
+        path = self.plan_of(y, ypose)
+        now = time.time()
+        table = self.spots[spot]['table'] if spot else None
+        y.traffic = {'role': 'yield', 'mode': mode, 'phase': 'to_pocket' if spot else 'waiting',
+                     'spot': spot, 'table': table, 'with': x.robot['name'], 'since': now,
+                     '_path': path, '_resume': self.saved_goal(y)}
+        self.episode = {'y': y, 'x': x, 'mode': mode, 'spot': spot, 'start': now}
+        where = {'aisle_lo': '아래 통로', 'aisle_hi': '위 통로', 'passage': '오른쪽 세로 통로'}.get(lane, '열린 곳')
+        if spot:
+            self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 마주침 → {y.robot["name"]}이(가) {table} 옆 모서리로 양보',
+                       (y, x))
+        else:
+            self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 길이 겹침 → {y.robot["name"]}이(가) 그 자리에서 기다림',
+                       (y, x))
+        self.hold(y, f'yield:{spot}' if spot else 'wait')
+        if spot:
+            entry = self.spots[spot]['entry']
+            px = x.map_pose()
+            if px and math.hypot(px[0] - entry[0], px[1] - entry[1]) < PAUSE_R:
+                x.traffic = {'role': 'pause', 'with': y.robot['name'], 'since': now, '_resume': self.saved_goal(x)}
+                self.hold(x, 'wait')
+            else:
+                x.traffic = {'role': 'pass', 'with': y.robot['name'], 'since': now}
+            p = self.poses[spot]
+            time.sleep(0.3)
+            try:
+                y.go_to(spot, (p['x'], p['y'], p['yaw']), f'양보 ({table} 옆)')
+            except Exception as error:
+                self.event(f'{y.robot["name"]}: 양보 자리로 못 보냄 ({error}) — 그 자리에서 기다림', (y,), 'warn')
+                y.traffic.update(phase='waiting', mode='wait')
+                self.episode['mode'] = 'wait'
+                self.release(x)
+        else:
+            x.traffic = {'role': 'pass', 'with': y.robot['name'], 'since': now}
+
+    def resume(self, node):
+        """Let a held robot go on: serve_tour re-sends its own goal; a dashboard command is re-sent here."""
         t = node.traffic or {}
-        r = t.get('_resume') or {}
-        if note:
-            self.owner = node
-            self.event(f'통로 비었음 → {node.robot["name"]} 들어감 ({time.time() - t.get("since", time.time()):.0f} s 기다림)',
-                       (node,))
-        node.traffic = {'role': 'owner', 'since': time.time()} if note else None
         node.set_hold('')
-        if self.touring(node) or not r.get('goal'):
-            return                           # serve_tour sends its goal again by itself
+        r = t.get('_resume') or {}
+        tour = self.fleet.procs.running(node.robot['id'], 'serve_tour')
+        if tour or not r.get('goal'):
+            return
         try:
             node.go_to(r['target'] or 'goal', r['goal'], r.get('label') or '이전 목표')
         except Exception as error:
             self.event(f'{node.robot["name"]}: 이어 가기 실패 ({error})', (node,), 'warn')
+
+    def release(self, x):
+        if x.traffic and x.traffic.get('role') == 'pause':
+            self.resume(x)
+            x.traffic = {'role': 'pass', 'with': x.traffic['with'], 'since': x.traffic['since']}
+            self.event(f'{x.robot["name"]} 다시 출발', (x,))
+
+    def clear(self, y, x):
+        t = y.traffic
+        path = np.array(t['_path'] or [])
+        if len(path) > 1:
+            path = path[_arc(path) <= CLEAR_PATH]
+        pts = [tuple(p) for p in path]
+        if t.get('spot'):
+            pts.insert(0, tuple(self.spots[t['spot']]['entry']))
+        if not pts:
+            return True
+        P = np.array(pts)
+        px = x.map_pose()
+        if px is None:
+            return True
+        if np.min(np.linalg.norm(P - np.array(px[:2]), axis=1)) < CLEAR_D:
+            return False
+        if self.active(x):
+            ahead = np.array(self.plan_of(x, px, CLEAR_AHEAD))
+            if len(ahead) and np.min(np.linalg.norm(P[:, None, :] - ahead[None, :, :], axis=2)) < CLEAR_D:
+                return False
+        return True
+
+    def advance(self):
+        e = self.episode
+        y, x = e['y'], e['x']
+        t = y.traffic
+        elapsed = time.time() - t['since']
+        if t['phase'] == 'to_pocket':
+            state = y.nav['state']
+            arrived = state == 'succeeded' and y.nav_target == t['spot']
+            failed = state in ('aborted', 'canceled') and elapsed > 2.0
+            if arrived or failed or elapsed > POCKET_TIMEOUT:
+                t['phase'] = 'parked'
+                t['in_pocket'] = arrived
+                if not arrived:
+                    self.event(f'{y.robot["name"]}: 양보 자리에 못 들어감 (Nav2 {state}) — 그 자리에서 기다림', (y,), 'warn')
+                else:
+                    self.event(f'{y.robot["name"]} {t["table"]} 옆 모서리에 들어감', (y,))
+                self.release(x)
+            return
+        if t['phase'] in ('parked', 'waiting'):
+            if self.clear(y, x) or elapsed > CLEAR_TIMEOUT:
+                if elapsed > CLEAR_TIMEOUT:
+                    self.event(f'{x.robot["name"]}이(가) {CLEAR_TIMEOUT:.0f} s 넘게 비켜 주지 않음 — 그래도 출발', (y,), 'warn')
+                if t.get('in_pocket'):
+                    back = self.spots[t['spot']]['back']
+                    fut = y.back_up(back)
+                    if fut is None:
+                        self.event(f'{y.robot["name"]}: 후진(BackUp) 못 함 — Nav2로 바로 이어 감', (y,), 'warn')
+                        self.finish()
+                    else:
+                        t.update(phase='backing', _fut=fut, _back_start=time.time())
+                        self.event(f'{y.robot["name"]} 모서리에서 {back:.2f} m 후진해 나옴', (y,))
+                else:
+                    self.finish()
+            return
+        if t['phase'] == 'backing':
+            fut = t['_fut']
+            if fut.done() or time.time() - t['_back_start'] > 30:
+                ok = fut.done() and fut.result().status == 4      # GoalStatus.STATUS_SUCCEEDED
+                if not ok:
+                    self.event(f'{y.robot["name"]}: 후진이 끝까지 안 됨 — 그 자리에서 이어 감', (y,), 'warn')
+                self.finish()
+
+    def finish(self):
+        e = self.episode
+        y, x = e['y'], e['x']
+        self.release(x)
+        self.resume(y)
+        took = time.time() - e['start']
+        self.event(f'{y.robot["name"]} 다시 출발 — 양보 끝 ({took:.0f} s)', (y,))
+        y.traffic = None
+        x.traffic = None
+        self.episode = None
+        self.cool_until = time.time() + COOLDOWN

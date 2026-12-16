@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Drive a serving tour with Nav2 and report how close each stop is (layout check).
 
-  ros2 run pinky_serving_sim serve_tour                      # pickup -> Tn for every table, then --home
+  ros2 run pinky_serving_sim serve_tour                      # pickup -> Tn -> loop exit, every table, then waiting
   ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting_1
-  ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip poses.yaml `routes` after serving stops
+  ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip the loop exit after serving stops
 
-Serving stops are on the aisle's centre line, facing west (the way out): Nav2 brings the robot in heading
-east, it turns round on the spot (the aisle is wide enough for that, not for two robots) and leaves forwards.
-If poses.yaml has `routes`, the robot goes through those poses after a serving stop, one goal at a time.
+Serving stops are reached by Nav2's shortest path (always entering the aisle heading +x). Afterwards the
+robot takes the loop exit in config/poses.yaml `routes`, one goal at a time: forward to the east corner
+of its aisle (turn there), along the east passage to the other aisle's corner (turn to face west), then
+to that aisle's west end. Entering low leaves high and vice versa; no spinning or reversing in an aisle.
 
-Traffic: while the dashboard holds this robot (topic traffic/hold, e.g. 'gate:gate_1', see
-pinky_dashboard/traffic.py) the tour pauses — the dashboard cancels the goal and parks the robot at its
-waiting spot by the aisle entrance while the other robot uses the aisle — and when the hold is released ('') the interrupted goal is sent again. Held time
+Traffic: while the dashboard holds this robot (topic traffic/hold: 'wait' or 'yield:<pocket>', see
+pinky_dashboard/traffic.py) the tour pauses — the dashboard cancels the goal and may park the robot in a
+give-way pocket — and when the hold is released ('') the interrupted goal is sent again. Held time
 does not count against --timeout. The rest of the tour (current goal and every later stop, as map
 points) is published on traffic/route (JSON, latched) so the dashboard can see where the robot will go
 next, not only its current Nav2 goal.
@@ -51,7 +52,7 @@ def main():
     ap.add_argument('--stops', nargs='+', default=None, help='default: every table with a pickup before it, then --home')
     ap.add_argument('--home', default='waiting_1', help="this robot's waiting zone (waiting_1 / waiting_2), last stop of the default tour")
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
-    ap.add_argument('--no-exit', action='store_true', help='do not go through poses.yaml routes after serving')
+    ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
     if a.stops is None:
         a.stops = DEFAULT + [a.home]
@@ -87,7 +88,7 @@ def main():
     for name in a.stops:
         legs.append((name, [name]))
         if name in routes:
-            legs.append((f'exit_{name[6:]}', routes[name]))   # poses to go through after serving (none in the current cafe)
+            legs.append((f'exit_{name[6:]}', routes[name]))   # e.g. exit_T3: loop_east_lo, loop_corner_hi, loop_west_hi
     order = [n for _, names in legs for n in names]     # every goal of the tour, in order
     first = 0                                           # index in `order` of this leg's first goal
     for label, names in legs:
