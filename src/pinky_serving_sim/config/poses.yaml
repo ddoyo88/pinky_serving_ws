@@ -36,11 +36,11 @@ poses:
     y: 1.245
     yaw: -1.571
   loop_west_lo:
-    x: 0.304
+    x: 0.594
     y: 0.555
     yaw: 3.142
   loop_west_hi:
-    x: 0.304
+    x: 0.594
     y: 1.245
     yaw: 3.142
   loop_corner_lo:

@@ -118,6 +118,7 @@ def loop_routes(out, c, table_x, chair_out):
     east end (outer chair face) to the east wall is the vertical passage joining them. The corner x
     is midway between "room to spin next to the wall" and "room to pass the middle-row chairs".
     Exit = [corner of this aisle, corner of the other aisle, west end of the other aisle].
+    The west end stays east of the waiting zones (its turn circle does not reach them).
     """
     rows = sorted({cy for _, cy in out.tables.values()})
     if len(rows) != 3:
@@ -133,7 +134,11 @@ def loop_routes(out, c, table_x, chair_out):
     x_min, x_max = mid_east + half_w + pad, fw - r - pad
     x = (x_min + x_max) / 2
     out.loop_margin = (x_max - x_min) / 2                               # same on both sides, m
-    west = r + pad + 0.06
+    # west end of the exit: east of the waiting zones, so turning there (turn circle + padding) never
+    # sweeps a robot parked in its waiting zone; it then drives to pickup / its waiting zone.
+    wait_east = max((mm(z['rect'][2]) for n, z in c.get('zones', {}).items() if n.startswith('waiting')),
+                    default=0.0)
+    west = max(r + pad + 0.06, wait_east + r + pad)
     out.poses['loop_east_lo'] = (x, aisles['lo'], math.pi / 2)        # face up: heading for the upper aisle
     out.poses['loop_east_hi'] = (x, aisles['hi'], -math.pi / 2)       # face down
     out.poses['loop_west_lo'] = (west, aisles['lo'], math.pi)
