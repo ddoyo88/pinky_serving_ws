@@ -148,8 +148,9 @@ def loop_routes(out, c, table_x, chair_out):
     if c['loop'].get('yield_middle'):
         px = mid_east + pad + hw + 0.005
         mirror = c['loop'].get('yield_mirror')
-        if mirror:   # mirrored about the x of the named tables' centre line: waits by the wall, others pass inside
-            px = 2 * sum(out.tables[t][0] for t in mirror) / len(mirror) - px
+        if mirror:   # by the wall (outer U-turn lane): as far east as the tray's swing on the half circle allows
+            R = mm(c['loop'].get('uturn_radius', 200))
+            px = out.field[0] - pad - 0.025 - math.hypot(R + hw, rear) + R
         py = mid + (rear - front) / 2
         rect = (px - hw, py - rear, px + hw, py + front)
         name = 'yield_mid'
