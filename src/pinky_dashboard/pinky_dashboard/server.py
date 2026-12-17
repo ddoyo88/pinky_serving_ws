@@ -114,15 +114,43 @@ class Fleet:
                 return z['rect']
         return None
 
+    def waiting_zones(self):
+        return sorted(z['name'] for z in (self.map['info']['zones'] if self.map else []) if z['name'].startswith('waiting'))
+
+    def free_waiting(self, node):
+        """Waiting zones not taken by another robot (standing in it, or its goal / tour ends there).
+        Waiting zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
+        free = []
+        for name in self.waiting_zones():
+            r = self.zone(name)
+            taken = False
+            for other in self.nodes.values():
+                if other is node or not r:
+                    continue
+                pts = [other.map_pose()]
+                g = other.nav.get('goal') if other.nav.get('state') == 'navigating' else None
+                pts.append(g)
+                route = getattr(other, 'route', None)
+                pts.append(route[-1] if route else None)
+                if any(p and r[0] - 0.05 <= p[0] <= r[2] + 0.05 and r[1] - 0.05 <= p[1] <= r[3] + 0.05 for p in pts):
+                    taken = True
+            if not taken:
+                free.append(name)
+        return free
+
     def command(self, robot_id, target):
-        """Send a robot to the pickup zone (one robot at a time) or back to its own waiting zone."""
+        """Send a robot to the pickup zone (one robot at a time) or to the nearest free waiting zone."""
         node = self.get(robot_id)
         name = node.robot['name']
         poses = self.map['info']['poses'] if self.map else {}
         if target == 'pickup':
             place, label = 'pickup', '픽업존'
         elif target == 'waiting':
-            place = node.robot.get('waiting', 'waiting_1')
+            free = self.free_waiting(node)
+            if not free:
+                raise RuntimeError('빈 대기존이 없습니다')
+            me = node.map_pose()
+            place = min(free, key=lambda n: abs(poses[n]['y'] - me[1]) if me and n in poses else 0)
             label = '대기 ' + place.rsplit('_', 1)[-1] if place.startswith('waiting_') else place
         else:
             raise ValueError(f'목적지 {target!r} 없음 (pickup / waiting)')

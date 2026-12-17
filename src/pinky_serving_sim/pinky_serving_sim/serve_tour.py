@@ -86,6 +86,11 @@ def main():
     nav.create_subscription(String, 'traffic/hold', lambda m: hold.update(v=m.data), QoSProfile(
         depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
+    free_wait = {'v': None}           # waiting zones the dashboard says are free (None = not known: any)
+    nav.create_subscription(String, 'traffic/waiting_free', lambda m: free_wait.update(v=json.loads(m.data or '[]')),
+                            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                                       durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
     route_pub = nav.create_publisher(String, 'traffic/route', QoSProfile(
         depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
@@ -122,6 +127,8 @@ def main():
         """map points of the tour after leg k (goals and exit paths)"""
         out = []
         for _, kind, what in legs[k + 1:]:
+            if kind == 'goal' and what.startswith('waiting'):
+                continue                      # chosen on arrival (whichever is free), not known yet
             if kind == 'goal':
                 out.append((poses[what]['x'], poses[what]['y']))
             else:
@@ -152,7 +159,9 @@ def main():
         return 'ok' if nav.getResult() == TaskResult.SUCCEEDED else 'failed'
 
     def go(name, clock):
-        p = poses[name]
+        return go_pose(poses[name], clock)
+
+    def go_pose(p, clock):
         while True:
             clock.held += wait_release()
             r = run(lambda: nav.goToPose(pose_msg(nav, p)), clock)
@@ -181,7 +190,7 @@ def main():
         me = where()
         if dist <= 0.005 or me is None:
             return 'ok'
-        x0, x1 = me[0], me[0] - dist
+        x0, x1 = me[0], me[0] - dist - 0.04             # a little past the lead start: the goal tolerance stops it short
         n = max(2, int(dist / 0.02))
         pts = [(x0 + (x1 - x0) * i / n, me[1] + (line_y - me[1]) * min(1.0, 3.0 * i / n), 0.0) for i in range(n + 1)]
         return run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse'), clock, interruptible=False)
@@ -197,6 +206,9 @@ def main():
         if r != 'ok':
             return r, 0.0
         yielding = yielding or hold['v'].startswith('yield')
+        settle = time.monotonic() + 1.0                   # let the local costmap catch up after backing up
+        while time.monotonic() < settle:
+            rclpy.spin_once(nav, timeout_sec=0.05)
         gave = 0.0
         if not yielding:
             pts = e['inner']
@@ -207,8 +219,20 @@ def main():
                 if flag['on'] and me and me[0] >= x_arc - 0.02:
                     flag['on'] = False
                     publish_route([(p[0], p[1]) for p in pts] + then_pts)
+            retries = 2
             while True:
+                t_start = time.monotonic()
                 r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='UTurn'), clock, tick=past_lead)
+                if r == 'failed' and retries and time.monotonic() - t_start < 3.0:
+                    retries -= 1                          # refused at once (costmap still settling): once more
+                    print('  U-turn path refused at once — retrying', flush=True)
+                    for _ in range(20):
+                        rclpy.spin_once(nav, timeout_sec=0.05)
+                    me = where()
+                    if me:
+                        k2 = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - me[0], pts[i][1] - me[1]))
+                        pts = pts[k2:]
+                    continue
                 if r != 'held':
                     break
                 me = where()
@@ -252,6 +276,43 @@ def main():
                 return r, gave
         return 'ok', gave
 
+    west = {n: poses[n] for n in ('loop_west_lo', 'loop_west_hi') if n in poses}
+
+    def pick_waiting():
+        """Waiting zones are not fixed per robot: the free one on the side the robot is on (the aisle it came
+        out of), else the other free one."""
+        zones = [n for n in poses if n.startswith('waiting_')]
+        free = [n for n in zones if free_wait['v'] is None or n in free_wait['v']] or zones
+        me = where()
+        return min(free, key=lambda n: abs(poses[n]['y'] - me[1]) if me else 0)
+
+    def park(zone, clock):
+        """Into a waiting zone facing east (ready to leave): turn round at the west end of that zone's aisle,
+        then back in along an S-curve. There is no room to turn inside the zone (tray, wall)."""
+        z = poses[zone]
+        if not west:
+            return go(zone, clock)
+        a = min(west.values(), key=lambda p: abs(p['y'] - z['y']))
+        r = go_pose({'x': a['x'], 'y': a['y'], 'yaw': 0.0}, clock)
+        if r != 'ok':
+            return r
+        me = where() or (a['x'], a['y'], 0.0)
+        n = max(4, int(math.hypot(me[0] - z['x'], me[1] - z['y']) / 0.02))
+        pts = []
+        for i in range(n + 1):
+            t = i / n
+            sm = t * t * (3 - 2 * t)
+            pts.append((me[0] + (z['x'] - me[0]) * t, me[1] + (z['y'] - me[1]) * sm, 0.0))
+        while True:
+            clock.held += wait_release()
+            r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse'), clock)
+            if r != 'held':
+                break
+        me = where()
+        if r != 'ok' and me and math.hypot(me[0] - z['x'], me[1] - z['y']) < 0.10 and abs(me[2]) < 0.45:
+            r = 'ok'                                      # inside the zone (248 x 200), facing about east: parked
+        return r
+
     rows, ok_all = [], True
     legs = []
     for name in a.stops:
@@ -260,7 +321,15 @@ def main():
             legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
     for k, (label, kind, what) in enumerate(legs):
         clock = Clock()
-        if kind == 'goal':
+        if kind == 'goal' and what.startswith('waiting'):
+            what = pick_waiting()
+            p = poses[what]
+            label = what
+            print(f'  parking in {what} (free: {free_wait["v"]})', flush=True)
+            publish_route([(p['x'], p['y'])] + later_points(k))
+            r = park(what, clock)
+            gave = clock.held
+        elif kind == 'goal':
             p = poses[what]
             publish_route([(p['x'], p['y'])] + later_points(k))
             r = go(what, clock)

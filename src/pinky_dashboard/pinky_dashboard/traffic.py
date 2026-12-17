@@ -110,6 +110,10 @@ class Traffic:
                 time.sleep(2.0)
 
     def tick(self):
+        free = getattr(self.fleet, 'free_waiting', None)
+        if free:
+            for n in self.fleet.nodes.values():
+                n.set_waiting_free(free(n))
         if self.episode:
             self.advance()
             return

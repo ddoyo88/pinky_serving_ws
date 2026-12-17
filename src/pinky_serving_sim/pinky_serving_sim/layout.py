@@ -244,9 +244,9 @@ def uturn_exits(out, c, x_inner, aisles, mid):
     front, rear = max(p[0] for p in fp), -min(p[0] for p in fp)
     hw = max(abs(p[1]) for p in fp)
     pad = mm(c['loop']['costmap_padding'])
-    # outer lane: the tray's outer corner (radius sqrt((R + hw)^2 + rear^2) from the centre) keeps padding + 10 mm off the wall
+    # outer lane: the tray's outer corner (radius sqrt((R + hw)^2 + rear^2) from the centre) keeps padding + 25 mm off the wall
     swing = math.hypot(R + hw, rear)
-    px = min(out.poses['yield_mid'][0], out.field[0] - pad - 0.01 - swing + R)
+    px = min(out.poses['yield_mid'][0], out.field[0] - pad - 0.025 - swing + R)
     lanes = {'inner': x_inner - R, 'outer': px - R}
     step = 0.02
 
