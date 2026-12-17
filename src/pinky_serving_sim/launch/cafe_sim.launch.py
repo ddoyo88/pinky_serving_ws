@@ -86,7 +86,7 @@ def generate_launch_description():
         DeclareLaunchArgument('cam_tilt_deg', default_value='8'),
     ]
     nav2 = IncludeLaunchDescription(
-        AnyLaunchDescriptionSource(share('pinky_navigation', 'launch', 'gz_bringup_launch.xml')),
+        AnyLaunchDescriptionSource(share('pinky_serving_sim', 'launch', 'cafe_bringup.launch.xml')),   # + lidar collision monitor
         launch_arguments={'map': cfg('map'), 'params_file': cfg('params_file'), 'use_sim_time': 'True'}.items(),
         condition=IfCondition(cfg('nav')))
     rviz = IncludeLaunchDescription(

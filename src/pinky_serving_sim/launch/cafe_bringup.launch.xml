@@ -1,0 +1,41 @@
+<?xml version='1.0'?>
+<!-- Cafe Nav2 bringup: like pinky_navigation/launch/gz_bringup_launch.xml (container + localization),
+     but navigation from cafe_navigation.launch.xml (with the lidar collision monitor). -->
+<launch>
+    <set_env name="RCUTILS_LOGGING_BUFFERED_STREAM" value="1"/>
+
+    <arg name="map"/>
+    <arg name="params_file"/>
+    <arg name="use_sim_time" default="True"/>
+    <arg name="autostart" default="True"/>
+    <arg name="container_name" default="nav2_container"/>
+    <arg name="log_level" default="info"/>
+
+    <node pkg="rclcpp_components" exec="component_container_isolated" name="$(var container_name)" output="screen" args="--ros-args --log-level $(var log_level)">
+        <param from="$(var params_file)"/>
+        <param name="map" value="$(var map)"/>
+        <param name="autostart" value="$(var autostart)"/>
+        <param name="use_sim_time" value="$(var use_sim_time)"/>
+        <remap from="/tf" to="tf"/>
+        <remap from="/tf_static" to="tf_static"/>
+    </node>
+
+    <include file="$(find-pkg-share pinky_navigation)/launch/localization_launch.xml">
+        <arg name="params_file" value="$(var params_file)"/>
+        <arg name="map" value="$(var map)"/>
+        <arg name="use_sim_time" value="$(var use_sim_time)"/>
+        <arg name="autostart" value="$(var autostart)"/>
+        <arg name="use_composition" value="True"/>
+        <arg name="container_name" value="$(var container_name)"/>
+        <arg name="lifecycle_nodes" value="['map_server', 'amcl']"/>
+    </include>
+
+    <include file="$(find-pkg-share pinky_serving_sim)/launch/cafe_navigation.launch.xml">
+        <arg name="params_file" value="$(var params_file)"/>
+        <arg name="use_sim_time" value="$(var use_sim_time)"/>
+        <arg name="autostart" value="$(var autostart)"/>
+        <arg name="container_name" value="$(var container_name)"/>
+        <!-- explicit: launch arguments of the include above (lifecycle_nodes) are not scoped -->
+        <arg name="lifecycle_nodes" value="['controller_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']"/>
+    </include>
+</launch>

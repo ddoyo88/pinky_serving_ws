@@ -1,0 +1,105 @@
+<?xml version='1.0'?>
+<!-- Cafe Nav2 navigation: pinky_navigation/launch/navigation_launch.xml (composition part, unchanged
+     except below) + nav2_collision_monitor. pinky_pro is not edited, so the copy lives here.
+     Change: velocity_smoother publishes cmd_vel_smoothed (not cmd_vel); collision_monitor turns it into cmd_vel. -->
+<launch>
+    <set_env name="RCUTILS_LOGGING_BUFFERED_STREAM" value="1"/>
+
+    <arg name="use_sim_time" default="false"/>
+    <arg name="autostart" default="true"/>
+    <arg name="params_file"/>
+    <arg name="container_name" default="nav2_container"/>
+    <arg name="lifecycle_nodes" default="['controller_server',
+                       'planner_server',
+                       'behavior_server',
+                       'bt_navigator',
+                       'waypoint_follower',
+                       'velocity_smoother',
+                       'collision_monitor']"/>
+    <arg name="use_composition" default="True"/>
+
+    <load_composable_node target="$(var container_name)" if="$(var use_composition)">    
+        <composable_node pkg="nav2_controller" plugin="nav2_controller::ControllerServer" name="controller_server">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+            <remap from="cmd_vel" to="cmd_vel_nav"/>
+        </composable_node>
+
+        <composable_node pkg="nav2_smoother" plugin="nav2_smoother::SmootherServer" name="smoother_server">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </composable_node>  
+
+        <composable_node pkg="nav2_planner" plugin="nav2_planner::PlannerServer" name="planner_server">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </composable_node>  
+
+        <composable_node pkg="nav2_behaviors" plugin="behavior_server::BehaviorServer" name="behavior_server">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </composable_node>  
+
+        <composable_node pkg="nav2_bt_navigator" plugin="nav2_bt_navigator::BtNavigator" name="bt_navigator">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+            <remap from="cmd_vel" to="cmd_vel_nav"/>
+        </composable_node>  
+
+        <composable_node pkg="nav2_waypoint_follower" plugin="nav2_waypoint_follower::WaypointFollower" name="waypoint_follower">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </composable_node>  
+
+        <composable_node pkg="nav2_velocity_smoother" plugin="nav2_velocity_smoother::VelocitySmoother" name="velocity_smoother">            
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <param name="autostart" value="$(var autostart)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+            <remap from="cmd_vel" to="cmd_vel_nav"/>
+            <!-- cmd_vel_smoothed stays: the collision monitor sits between it and cmd_vel -->
+        </composable_node>  
+
+        <!-- lidar collision monitor: cmd_vel_smoothed -> (slow / stop when the footprint would touch a scan
+             point within time_before_collision) -> cmd_vel -->
+        <composable_node pkg="nav2_collision_monitor" plugin="nav2_collision_monitor::CollisionMonitor" name="collision_monitor">
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </composable_node>
+
+        <composable_node pkg="nav2_lifecycle_manager" plugin="nav2_lifecycle_manager::LifecycleManager" name="lifecycle_manager_navigation">            
+            <param name='use_sim_time' value="$(var use_sim_time)"/>
+            <param name='autostart' value="$(var autostart)"/>
+            <param name='node_names' value="$(var lifecycle_nodes)"/>
+        </composable_node>          
+    </load_composable_node>
+</launch>

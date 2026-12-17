@@ -203,6 +203,7 @@ let MAP = null, mapImg = null, mapLoading = false;
 const layers = { scan: true, plan: true, trail: true, gt: true, poses: false, exits: true };
 const NAV_LABEL = { idle: '멈춤', navigating: '이동 중', succeeded: '도착', aborted: '실패', canceled: '취소됨', canceling: '취소 중' };
 const SRC_LABEL = { amcl: 'AMCL', ground_truth: '시뮬 실제 위치', odom: 'odom (시작 위치 기준)' };
+const COLL_LABEL = { 0: '정상 (라이다)', 1: '정지', 2: '감속', 3: '닿기 전 감속', 4: '속도 제한' };
 const NEAR_WARN = 0.6, NEAR_BAD = 0.45;      // m between robot centres (turning diameter with tray ≈ 0.43)
 
 async function loadMap() {
@@ -463,7 +464,8 @@ function renderMonitor(s) {
       <dt>속도</dt><dd>${fmt(r.odom_twist[0], 2)} m/s · ${fmt(r.odom_twist[1], 2)} rad/s</dd>
       <dt>명령</dt><dd>${fmt(m.cmd[0], 2)} m/s · ${fmt(m.cmd[1], 2)} rad/s</dd>
       <dt>배터리</dt><dd>${r.battery !== null ? fmt(r.battery, 2) + ' V' : '—'}</dd>
-      <dt>최근접 장애물</dt><dd>${r.scan && r.scan.min !== null ? fmt(r.scan.min, 2) + ' m' : '—'}</dd>`;
+      <dt>최근접 장애물</dt><dd>${r.scan && r.scan.min !== null ? fmt(r.scan.min, 2) + ' m' : '—'}</dd>
+      <dt>충돌 감시</dt><dd>${m.collision ? `<span class="${m.collision.action ? 'err-bad' : 'err-ok'}">${COLL_LABEL[m.collision.action] || m.collision.action}</span> <span class="muted small">개입 ${m.collision.count}회</span>` : '—'}</dd>`;
     const tour = r.procs.serve_tour;
     const t = r.traffic;
     const tt = !t ? '' : t.role === 'yield'

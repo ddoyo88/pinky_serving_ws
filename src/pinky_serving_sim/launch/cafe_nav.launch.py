@@ -4,7 +4,7 @@ Same Nav2 as cafe_sim.launch.py nav:=true, but the AMCL initial pose comes from 
 name in config/poses.yaml (start_pose), so each robot (서빙 1 · 서빙 2) starts localized
 where it actually stands. Run it in the robot's ROS_DOMAIN_ID.
 
-    ROS_DOMAIN_ID=12 ros2 launch pinky_serving_sim cafe_nav.launch.py start_pose:=loop_west_hi
+    ROS_DOMAIN_ID=12 ros2 launch pinky_serving_sim cafe_nav.launch.py start_pose:=pickup_2
     ROS_DOMAIN_ID=11 ros2 launch pinky_serving_sim cafe_nav.launch.py use_sim_time:=false   # real robot
 """
 import os
@@ -38,14 +38,14 @@ def setup(context):
     print(f"[cafe_nav] ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')} start_pose={cfg('start_pose')} "
           f"({pose['x']}, {pose['y']}, yaw {yaw}) use_sim_time={cfg('use_sim_time')} params={path}")
     return [IncludeLaunchDescription(
-        AnyLaunchDescriptionSource(str(NAV / 'launch' / 'gz_bringup_launch.xml')),
+        AnyLaunchDescriptionSource(str(PKG / 'launch' / 'cafe_bringup.launch.xml')),   # + collision monitor
         launch_arguments={'map': cfg('map'), 'params_file': str(path),
                           'use_sim_time': 'True' if cfg('use_sim_time').lower() == 'true' else 'False'}.items())]
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('start_pose', default_value='waiting_1', description='Pose name in config/poses.yaml'),
+        DeclareLaunchArgument('start_pose', default_value='pickup_1', description='Pose name in config/poses.yaml'),
         DeclareLaunchArgument('yaw', default_value='', description='Initial yaw [rad]; empty = the pose yaw'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('map', default_value=str(PKG / 'maps' / 'cafe.yaml')),

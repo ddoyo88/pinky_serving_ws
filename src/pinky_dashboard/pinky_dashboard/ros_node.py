@@ -25,6 +25,10 @@ from action_msgs.srv import CancelGoal
 from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import BackUp, NavigateToPose
+try:
+    from nav2_msgs.msg import CollisionMonitorState
+except ImportError:                       # older nav2_msgs: no collision monitor state
+    CollisionMonitorState = None
 from nav_msgs.msg import Odometry, Path
 from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
@@ -36,6 +40,9 @@ from std_msgs.msg import Float32, String
 from . import calib_camera as cam
 from . import calib_imu
 from . import calib_odom as odo
+
+# nav2_msgs/CollisionMonitorState action_type
+COLLISION_LABEL = {0: '정상', 1: '정지', 2: '감속', 3: '닿기 전 감속', 4: '속도 제한'}
 
 NAV_STATE = {GoalStatus.STATUS_ACCEPTED: 'navigating', GoalStatus.STATUS_EXECUTING: 'navigating',
              GoalStatus.STATUS_CANCELING: 'canceling', GoalStatus.STATUS_SUCCEEDED: 'succeeded',
@@ -182,6 +189,10 @@ class RobotNode(Node):
         self.create_subscription(NavigateToPose.Impl.FeedbackMessage, 'navigate_to_pose/_action/feedback',
                                  self.on_nav_feedback, 10)
         self.create_subscription(Twist, 'cmd_vel', self.on_cmd, 10)
+        # lidar collision monitor (cafe_navigation.launch.xml): what it is doing to Nav2's command now
+        self.collision = {'action': 0, 'polygon': '', 'since': time.time(), 'count': 0}
+        if CollisionMonitorState is not None:
+            self.create_subscription(CollisionMonitorState, 'collision_monitor_state', self.on_collision, 10)
         self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.goal_handle = None
         self.nav_target = None          # name of the place the dashboard sent this robot to
@@ -413,6 +424,16 @@ class RobotNode(Node):
         if not future.done() or not future.result().accepted:
             return None
         return future.result().get_result_async()
+
+    def on_collision(self, msg):
+        a, started = int(msg.action_type), False
+        with self.lock:
+            if a != self.collision['action']:
+                started = bool(a)
+                self.collision['count'] += started
+                self.collision.update(action=a, polygon=msg.polygon_name, since=time.time())
+        if started:
+            self.note(f'충돌 감시: {COLLISION_LABEL.get(a, a)} ({msg.polygon_name})', 'warn')
 
     def on_route(self, msg):
         """serve_tour's rest of the tour: a list of points, or {"pts": [...], "pocket": name or ""}
@@ -970,7 +991,7 @@ class RobotNode(Node):
     def monitor(self, full):
         """관제 data; full adds trail, plan and lidar points."""
         mp = self.map_pose()
-        out = {'pose': mp, 'nav': dict(self.nav), 'cmd': self.cmd,
+        out = {'pose': mp, 'nav': dict(self.nav), 'cmd': self.cmd, 'collision': dict(self.collision),
                'amcl': self.amcl and {'std': self.amcl['std'], 'yaw_std': self.amcl['yaw_std']},
                'loc_error': None}
         if mp and mp[3] == 'amcl' and self.gt is not None and self.topic_alive('ground_truth'):

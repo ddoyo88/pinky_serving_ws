@@ -404,3 +404,35 @@ velocity_smoother:
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0
     enable_stamped_cmd_vel: false
+
+# 라이다 충돌 모니터 (cafe_navigation.launch.xml): velocity_smoother 출력(cmd_vel_smoothed)을 받아
+# 지금 속도로 time_before_collision 동안 움직였을 때 몸체+트레이(+5 mm)가 라이다 점에 닿으면 그 전에 멈추도록
+# 속도를 줄여 cmd_vel로 내보냄 (approach). 경로 ~ 가구 간격이 수 cm라 '늘 감속' 구역은 안 씀.
+collision_monitor:
+  ros__parameters:
+    base_frame_id: "base_footprint"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_out_topic: "cmd_vel"
+    state_topic: "collision_monitor_state"
+    transform_tolerance: 0.2
+    source_timeout: 1.0
+    base_shift_correction: True
+    stop_pub_timeout: 2.0
+    enable_stamped_cmd_vel: false
+    polygons: ["FootprintApproach"]
+    FootprintApproach:
+      type: "polygon"
+      action_type: "approach"
+      points: "[[0.047, 0.0825], [0.047, -0.0825], [-0.205, -0.0825], [-0.205, 0.0825]]"   # 몸체+트레이 + 5 mm
+      time_before_collision: 1.0
+      simulation_time_step: 0.05
+      min_points: 3
+      visualize: True
+      polygon_pub_topic: "collision_polygon"
+      enabled: True
+    observation_sources: ["scan"]
+    scan:
+      type: "scan"
+      topic: "scan"
+      enabled: True

@@ -39,6 +39,7 @@ config/robots.yaml (서빙 1 = ROS_DOMAIN_ID 11, 서빙 2 = 12)
 | 서빙 정지 | 트레이 중심 = 테이블 x, 트레이 옆 끝 ~ 테이블 면 60 mm. 가운데 줄(T5·T6)은 아래 통로에서 | 도면 "60" |
 | 순환 동선 · 양보 (U턴) | 서빙 뒤 가운데 줄 오른쪽 끝을 **반지름 200 반원**으로 U턴 — 위 통로로 들어오면 아래로, 아래로 들어오면 위로 나옴 (통로 313에서는 트레이 때문에 제자리 회전 불가, 반원이면 트레이 바깥 모서리가 약 65 mm만 밀려남). **안쪽 길**(x 1275, T5 의자와 양보 자리 사이) = 평소, **바깥 길**(x 1613, 벽 쪽) = 양보 자리: 양보하는 로봇은 바깥 길 가운데에서 기다렸다가 그대로 앞으로 빠져나감 (후진 없음). 서빙 위치가 반원 진입점(진입 구간 300)보다 동쪽이면 먼저 통로 줄을 따라 후진 (T2 · T4 655 mm, T1 · T3 · T5 205 mm). 경로는 `generate`가 `poses.yaml` `exits`로 만들고 serve_tour가 Nav2 FollowPath(컨트롤러 `UTurn` · `Reverse`)로 따라감 | 경로 ~ 가구 최소 간격 29 mm (Nav2 패딩 20). AMCL을 카페에 맞게 조여 위치 오차 2 cm 안 → 2대 투어(양보 · U턴 · 후진 · 나온 쪽 주차) 통과 (TC-19) |
 | 픽업존 (유동) · 출발 · 주차 | 로봇마다 고정이 아님: 서빙 뒤 통로에서 나온 쪽의 빈 픽업존으로 (아래 통로 → 픽업 1, 위 → 픽업 2). 존 앞 200 mm(x 420)에서 동쪽으로 돌아 **똑바로 후진**해 들어감, 출발은 똑바로 200 mm 나와서 Nav2. 팔이 싣는 동안 `--load` 초(기본 3 s) 대기. **반대쪽 통로 테이블**은 그쪽 픽업존이 비어 있을 때만 출발 (건너가며 도는 원이 그 존을 약 20 mm로 스침). 대시보드가 빈 픽업존을 `traffic/pickup_free`로 알려 줌, '픽업존으로' 버튼도 가까운 빈 곳 | 주차 판정: 100 mm · 26° 안 |
+| 라이다 충돌 모니터 | Nav2 `collision_monitor`(approach): velocity_smoother 출력(`cmd_vel_smoothed`)을 받아, 지금 속도로 1 s 움직였을 때 몸체+트레이(+5 mm)가 라이다 점에 닿으면 닿기 전에 멈추도록 줄여 `cmd_vel`로 보냄. pinky_navigation은 안 고치고 `launch/cafe_bringup.launch.xml` · `cafe_navigation.launch.xml`(복사본 + 모니터)로 띄움. 관제 탭 로봇 카드에 '충돌 감시' 상태 · 개입 횟수 | 경로 간격이 수 cm라 늘 감속하는 구역은 안 씀. 시험: 벽 쪽 후진 명령 3 s(150 mm) → 52 mm만 가고 트레이 ~ 벽 13 mm에서 멈춤 (TC-22). 수동 조종(대시보드)은 모니터를 거치지 않음 |
 | 핑키 몸체 | 앞 42 · 뒤 −76 · 폭 154 mm (base_footprint 기준) | pinky_description 메시에서 잰 값 |
 | 트레이 | 120×155 mm, 몸체 뒤 4 mm, 윗면 높이 120, 테두리 10 → 회전 지름 약 430 mm | 임시 크기. URDF에 붙여 MuJoCo·RViz에 보임, Nav2 footprint는 `generate`가 맞춤 |
 
@@ -149,6 +150,8 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 - 서빙 정지 방향 오차가 12–16° → Nav2 기본 `yaw_goal_tolerance` 0.25 rad(14°) 때문. 아직 조정 안 함 ([docs/vnv.md](docs/vnv.md)).
 
 ---
+
+**가구 자르기 본 (A4, 1:1):** `docs/cut_templates.pdf` — 테이블 · 의자 좌석 · 등받이의 면을 실제 크기로, 부품별 개수 표와 100 mm 확인 눈금. `cafe_layout.yaml`을 바꾸면 `ros2 run pinky_serving_sim cut_templates`로 다시 만듦. 실제 크기(100 %)로 인쇄.
 
 ## 7. 더 자세한 문서
 - [docs/README.md](docs/README.md): 문서 색인
