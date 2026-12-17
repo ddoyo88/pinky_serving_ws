@@ -15,112 +15,94 @@
     <model name="wall_east"><static>true</static><pose>1.8100 0.6000 0.1000 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0200 1.2000 0.2000</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0200 1.2000 0.2000</size></box></geometry><material><diffuse>0.92 0.92 0.90 1.00</diffuse><ambient>0.92 0.92 0.90 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_table"><static>true</static><pose>0.6380 1.0600 0.1100 0 0 0</pose>
+    <model name="T1_table"><static>true</static><pose>0.8700 1.0600 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_chairL_seat"><static>true</static><pose>0.4955 1.0600 0.0700 0 0 0</pose>
+    <model name="T1_chairL_seat"><static>true</static><pose>0.7275 1.0600 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_chairL_back"><static>true</static><pose>0.4590 1.0600 0.1150 0 0 0</pose>
+    <model name="T1_chairL_back"><static>true</static><pose>0.6910 1.0600 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_chairR_seat"><static>true</static><pose>0.7805 1.0600 0.0700 0 0 0</pose>
+    <model name="T1_chairR_seat"><static>true</static><pose>1.0125 1.0600 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_chairR_back"><static>true</static><pose>0.8170 1.0600 0.1150 0 0 0</pose>
+    <model name="T1_chairR_back"><static>true</static><pose>1.0490 1.0600 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T1_serve_mark"><static>true</static><pose>0.6380 0.8490 0.0010 0 0 0</pose>
+    <model name="T1_serve_mark"><static>true</static><pose>0.8700 0.8490 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T2_table"><static>true</static><pose>1.1630 1.0600 0.1100 0 0 0</pose>
+    <model name="T2_table"><static>true</static><pose>1.2900 1.0600 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>
-    <model name="T2_chairL_seat"><static>true</static><pose>1.0205 1.0600 0.0700 0 0 0</pose>
+    <model name="T2_chairL_seat"><static>true</static><pose>1.1475 1.0600 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T2_chairL_back"><static>true</static><pose>0.9840 1.0600 0.1150 0 0 0</pose>
+    <model name="T2_chairL_back"><static>true</static><pose>1.1110 1.0600 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T2_chairR_seat"><static>true</static><pose>1.3055 1.0600 0.0700 0 0 0</pose>
+    <model name="T2_chairR_seat"><static>true</static><pose>1.4325 1.0600 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T2_chairR_back"><static>true</static><pose>1.3420 1.0600 0.1150 0 0 0</pose>
+    <model name="T2_chairR_back"><static>true</static><pose>1.4690 1.0600 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T2_serve_mark"><static>true</static><pose>1.1630 0.8490 0.0010 0 0 0</pose>
+    <model name="T2_serve_mark"><static>true</static><pose>1.2900 0.8490 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T3_table"><static>true</static><pose>0.6380 0.1400 0.1100 0 0 0</pose>
+    <model name="T3_table"><static>true</static><pose>0.8700 0.1400 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>
-    <model name="T3_chairL_seat"><static>true</static><pose>0.4955 0.1400 0.0700 0 0 0</pose>
+    <model name="T3_chairL_seat"><static>true</static><pose>0.7275 0.1400 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T3_chairL_back"><static>true</static><pose>0.4590 0.1400 0.1150 0 0 0</pose>
+    <model name="T3_chairL_back"><static>true</static><pose>0.6910 0.1400 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T3_chairR_seat"><static>true</static><pose>0.7805 0.1400 0.0700 0 0 0</pose>
+    <model name="T3_chairR_seat"><static>true</static><pose>1.0125 0.1400 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T3_chairR_back"><static>true</static><pose>0.8170 0.1400 0.1150 0 0 0</pose>
+    <model name="T3_chairR_back"><static>true</static><pose>1.0490 0.1400 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T3_serve_mark"><static>true</static><pose>0.6380 0.3510 0.0010 0 0 0</pose>
+    <model name="T3_serve_mark"><static>true</static><pose>0.8700 0.3510 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T4_table"><static>true</static><pose>1.1630 0.1400 0.1100 0 0 0</pose>
+    <model name="T4_table"><static>true</static><pose>1.2900 0.1400 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>
-    <model name="T4_chairL_seat"><static>true</static><pose>1.0205 0.1400 0.0700 0 0 0</pose>
+    <model name="T4_chairL_seat"><static>true</static><pose>1.1475 0.1400 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T4_chairL_back"><static>true</static><pose>0.9840 0.1400 0.1150 0 0 0</pose>
+    <model name="T4_chairL_back"><static>true</static><pose>1.1110 0.1400 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T4_chairR_seat"><static>true</static><pose>1.3055 0.1400 0.0700 0 0 0</pose>
+    <model name="T4_chairR_seat"><static>true</static><pose>1.4325 0.1400 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T4_chairR_back"><static>true</static><pose>1.3420 0.1400 0.1150 0 0 0</pose>
+    <model name="T4_chairR_back"><static>true</static><pose>1.4690 0.1400 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T4_serve_mark"><static>true</static><pose>1.1630 0.3510 0.0010 0 0 0</pose>
+    <model name="T4_serve_mark"><static>true</static><pose>1.2900 0.3510 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T5_table"><static>true</static><pose>0.6380 0.6000 0.1100 0 0 0</pose>
+    <model name="T5_table"><static>true</static><pose>0.8700 0.6000 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>
-    <model name="T5_chairL_seat"><static>true</static><pose>0.4955 0.6000 0.0700 0 0 0</pose>
+    <model name="T5_chairL_seat"><static>true</static><pose>0.7275 0.6000 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T5_chairL_back"><static>true</static><pose>0.4590 0.6000 0.1150 0 0 0</pose>
+    <model name="T5_chairL_back"><static>true</static><pose>0.6910 0.6000 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T5_chairR_seat"><static>true</static><pose>0.7805 0.6000 0.0700 0 0 0</pose>
+    <model name="T5_chairR_seat"><static>true</static><pose>1.0125 0.6000 0.0700 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
     </model>
-    <model name="T5_chairR_back"><static>true</static><pose>0.8170 0.6000 0.1150 0 0 0</pose>
+    <model name="T5_chairR_back"><static>true</static><pose>1.0490 0.6000 0.1150 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
     </model>
-    <model name="T5_serve_mark"><static>true</static><pose>0.6380 0.3890 0.0010 0 0 0</pose>
-      <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
-    </model>
-    <model name="T6_table"><static>true</static><pose>1.1630 0.6000 0.1100 0 0 0</pose>
-      <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
-    </model>
-    <model name="T6_chairL_seat"><static>true</static><pose>1.0205 0.6000 0.0700 0 0 0</pose>
-      <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
-    </model>
-    <model name="T6_chairL_back"><static>true</static><pose>0.9840 0.6000 0.1150 0 0 0</pose>
-      <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
-    </model>
-    <model name="T6_chairR_seat"><static>true</static><pose>1.3055 0.6000 0.0700 0 0 0</pose>
-      <link name="link"><collision name="c"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0900 0.0800 0.1400</size></box></geometry><material><diffuse>0.85 0.70 0.50 1.00</diffuse><ambient>0.85 0.70 0.50 1.00</ambient></material></visual></link>
-    </model>
-    <model name="T6_chairR_back"><static>true</static><pose>1.3420 0.6000 0.1150 0 0 0</pose>
-      <link name="link"><collision name="c"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry></collision><visual name="v"><geometry><box><size>0.0170 0.0800 0.2300</size></box></geometry><material><diffuse>0.62 0.45 0.28 1.00</diffuse><ambient>0.62 0.45 0.28 1.00</ambient></material></visual></link>
-    </model>
-    <model name="T6_serve_mark"><static>true</static><pose>1.1630 0.3890 0.0010 0 0 0</pose>
+    <model name="T5_serve_mark"><static>true</static><pose>0.8700 0.3890 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="zone_pickup"><static>true</static><pose>0.1315 0.6000 0.0005 0 0 0</pose>
@@ -132,10 +114,7 @@
     <model name="zone_waiting_2"><static>true</static><pose>0.1390 0.9000 0.0005 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.2480 0.2000 0.0010</size></box></geometry><material><diffuse>0.95 0.75 0.10 0.60</diffuse><ambient>0.95 0.75 0.10 0.60</ambient></material></visual></link>
     </model>
-    <model name="zone_yield_T2"><static>true</static><pose>1.6500 1.0490 0.0003 0 0 0</pose>
-      <link name="link"><visual name="v"><geometry><box><size>0.1540 0.2420 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>
-    </model>
-    <model name="zone_yield_T4"><static>true</static><pose>1.6500 0.1510 0.0003 0 0 0</pose>
+    <model name="zone_yield_mid"><static>true</static><pose>1.1695 0.6000 0.0003 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1540 0.2420 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>
     </model>
     <model name="doosan_base"><static>true</static><pose>-0.1350 0.6000 0.0600 0 0 0</pose>

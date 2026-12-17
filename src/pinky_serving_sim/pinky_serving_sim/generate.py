@@ -184,7 +184,8 @@ def main():
     n = update_nav2_footprint(lay, PKG_DIR / 'params' / 'cafe_nav2_params.yaml')
     print(f'nav2 footprint ({n} costmaps): {footprint(lay.raw)} · turn Ø{turn_diameter(lay.raw) * 1000:.0f} mm')
     if lay.routes:
-        print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, clearance {lay.loop_margin * 1000:.0f} mm (wall and chairs, after padding)')
+        print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, turning room {lay.loop_margin * 1000:+.0f} mm · '
+              f'west end x {lay.poses["loop_west_lo"][0]:.3f} m, turning room {lay.west_margin * 1000:+.0f} mm (after padding; < 0 = cannot turn)')
     print(f'world: {len(lay.boxes)} models · map {RES} m/px · poses: {", ".join(lay.poses)}')
     if not a.no_preview:
         (ws / 'docs' / 'assets').mkdir(parents=True, exist_ok=True)

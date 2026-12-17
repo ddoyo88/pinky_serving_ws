@@ -285,7 +285,7 @@ function drawMap(s) {
     ctx.setLineDash([]);
     ctx.save(); ctx.fillStyle = col; ctx.font = '600 10px system-ui';
     ctx.translate(v.X(x1) + 3, v.Y((y0 + y1) / 2)); ctx.rotate(Math.PI / 2); ctx.textAlign = 'center';
-    ctx.fillText('양보 ' + y.table, 0, 0); ctx.restore();
+    ctx.fillText('양보 (' + y.table + ')', 0, 0); ctx.restore();
   });
   ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
@@ -440,7 +440,7 @@ function renderMonitor(s) {
     const tour = r.procs.serve_tour;
     const t = r.traffic;
     const tt = !t ? '' : t.role === 'yield'
-      ? (t.mode === 'pocket' ? `양보: ${t.table} 옆 모서리 — ${{ to_pocket: '들어가는 중', parked: `${t.with} 지나가길 기다림`, backing: '후진해 나오는 중' }[t.phase] || t.phase}`
+      ? (t.mode === 'pocket' ? `양보: 양보 자리(${t.table}) — ${{ to_pocket: '들어가는 중', parked: `${t.with} 지나가길 기다림`, backing: '후진해 나오는 중' }[t.phase] || t.phase}`
                              : `양보: 제자리에서 ${t.with} 지나가길 기다림`)
       : t.role === 'pause' ? `잠시 멈춤: ${t.with}이(가) 양보 자리로 들어가는 중` : `${t.with}이(가) 비켜 줌 — 지나가는 중`;
     q('task').innerHTML = (tt ? `<div class="traffic-note">${esc(tt)}</div>` : '')

@@ -8,36 +8,36 @@
 # lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass
 poses:
   serve_T1:
-    x: 0.778
+    x: 1.01
     y: 0.849
     yaw: 0.0
   serve_T2:
-    x: 1.303
+    x: 1.43
     y: 0.849
     yaw: 0.0
   serve_T3:
-    x: 0.778
+    x: 1.01
     y: 0.351
     yaw: 0.0
   serve_T4:
-    x: 1.303
+    x: 1.43
     y: 0.351
     yaw: 0.0
   serve_T5:
-    x: 0.778
+    x: 1.01
     y: 0.389
     yaw: 0.0
-  serve_T6:
-    x: 1.303
-    y: 0.389
-    yaw: 0.0
+  yield_mid:
+    x: 1.169
+    y: 0.679
+    yaw: 1.571
   loop_east_lo:
-    x: 1.507
-    y: 0.37
+    x: 1.523
+    y: 0.456
     yaw: 1.571
   loop_east_hi:
-    x: 1.507
-    y: 0.83
+    x: 1.523
+    y: 0.6
     yaw: -1.571
   loop_west_lo:
     x: 0.507
@@ -48,45 +48,33 @@ poses:
     y: 0.83
     yaw: 3.142
   clear_T1:
-    x: 1.056
+    x: 1.288
     y: 0.849
     yaw: 0.0
   clear_T2:
-    x: 1.507
+    x: 1.523
     y: 0.849
     yaw: 0.0
   clear_T3:
-    x: 1.056
+    x: 1.288
     y: 0.351
     yaw: 0.0
   clear_T4:
-    x: 1.507
+    x: 1.523
     y: 0.351
     yaw: 0.0
   clear_T5:
-    x: 1.056
-    y: 0.389
-    yaw: 0.0
-  clear_T6:
-    x: 1.507
+    x: 1.288
     y: 0.389
     yaw: 0.0
   loop_corner_lo:
-    x: 1.507
-    y: 0.37
+    x: 1.523
+    y: 0.456
     yaw: 3.142
   loop_corner_hi:
-    x: 1.507
-    y: 0.83
+    x: 1.523
+    y: 0.6
     yaw: 3.142
-  yield_T2:
-    x: 1.65
-    y: 1.128
-    yaw: 1.571
-  yield_T4:
-    x: 1.65
-    y: 0.072
-    yaw: -1.571
   waiting_1:
     x: 0.218
     y: 0.3
@@ -125,260 +113,208 @@ routes:
   - loop_east_lo
   - loop_corner_hi
   - loop_west_hi
-  serve_T6:
-  - clear_T6
-  - loop_east_lo
-  - loop_corner_hi
-  - loop_west_hi
 yield:
-  yield_T2:
-    table: T2
+  yield_mid:
+    table: T6 자리
     entry:
-    - 1.65
-    - 0.83
-    back: 0.298
-    margin: 0.073
-    rect:
-    - 1.573
-    - 0.928
-    - 1.727
-    - 1.17
-  yield_T4:
-    table: T4
-    entry:
-    - 1.65
+    - 1.169
     - 0.37
-    back: 0.298
-    margin: 0.073
+    back: 0.309
+    margin: 0.005
     rect:
-    - 1.573
-    - 0.03
-    - 1.727
-    - 0.272
+    - 1.093
+    - 0.479
+    - 1.246
+    - 0.721
 furniture:
 - name: T1_table
   kind: table
   rect:
-  - 0.5555
+  - 0.7875
   - 0.9865
-  - 0.7205
+  - 0.9525
   - 1.1335
 - name: T1_chairL_seat
   kind: seat
   rect:
-  - 0.4505
+  - 0.6825
   - 1.02
-  - 0.5405
+  - 0.7725
   - 1.1
 - name: T1_chairL_back
   kind: back
   rect:
-  - 0.4505
+  - 0.6825
   - 1.02
-  - 0.4675
+  - 0.6995
   - 1.1
 - name: T1_chairR_seat
   kind: seat
   rect:
-  - 0.7355
+  - 0.9675
   - 1.02
-  - 0.8255
+  - 1.0575
   - 1.1
 - name: T1_chairR_back
   kind: back
   rect:
-  - 0.8085
+  - 1.0405
   - 1.02
-  - 0.8255
+  - 1.0575
   - 1.1
 - name: T2_table
   kind: table
   rect:
-  - 1.0805
+  - 1.2075
   - 0.9865
-  - 1.2455
+  - 1.3725
   - 1.1335
 - name: T2_chairL_seat
   kind: seat
   rect:
-  - 0.9755
+  - 1.1025
   - 1.02
-  - 1.0655
+  - 1.1925
   - 1.1
 - name: T2_chairL_back
   kind: back
   rect:
-  - 0.9755
+  - 1.1025
   - 1.02
-  - 0.9925
+  - 1.1195
   - 1.1
 - name: T2_chairR_seat
   kind: seat
   rect:
-  - 1.2605
+  - 1.3875
   - 1.02
-  - 1.3505
+  - 1.4775
   - 1.1
 - name: T2_chairR_back
   kind: back
   rect:
-  - 1.3335
+  - 1.4605
   - 1.02
-  - 1.3505
+  - 1.4775
   - 1.1
 - name: T3_table
   kind: table
   rect:
-  - 0.5555
+  - 0.7875
   - 0.0665
-  - 0.7205
+  - 0.9525
   - 0.2135
 - name: T3_chairL_seat
   kind: seat
   rect:
-  - 0.4505
+  - 0.6825
   - 0.1
-  - 0.5405
+  - 0.7725
   - 0.18
 - name: T3_chairL_back
   kind: back
   rect:
-  - 0.4505
+  - 0.6825
   - 0.1
-  - 0.4675
+  - 0.6995
   - 0.18
 - name: T3_chairR_seat
   kind: seat
   rect:
-  - 0.7355
+  - 0.9675
   - 0.1
-  - 0.8255
+  - 1.0575
   - 0.18
 - name: T3_chairR_back
   kind: back
   rect:
-  - 0.8085
+  - 1.0405
   - 0.1
-  - 0.8255
+  - 1.0575
   - 0.18
 - name: T4_table
   kind: table
   rect:
-  - 1.0805
+  - 1.2075
   - 0.0665
-  - 1.2455
+  - 1.3725
   - 0.2135
 - name: T4_chairL_seat
   kind: seat
   rect:
-  - 0.9755
+  - 1.1025
   - 0.1
-  - 1.0655
+  - 1.1925
   - 0.18
 - name: T4_chairL_back
   kind: back
   rect:
-  - 0.9755
+  - 1.1025
   - 0.1
-  - 0.9925
+  - 1.1195
   - 0.18
 - name: T4_chairR_seat
   kind: seat
   rect:
-  - 1.2605
+  - 1.3875
   - 0.1
-  - 1.3505
+  - 1.4775
   - 0.18
 - name: T4_chairR_back
   kind: back
   rect:
-  - 1.3335
+  - 1.4605
   - 0.1
-  - 1.3505
+  - 1.4775
   - 0.18
 - name: T5_table
   kind: table
   rect:
-  - 0.5555
+  - 0.7875
   - 0.5265
-  - 0.7205
+  - 0.9525
   - 0.6735
 - name: T5_chairL_seat
   kind: seat
   rect:
-  - 0.4505
+  - 0.6825
   - 0.56
-  - 0.5405
+  - 0.7725
   - 0.64
 - name: T5_chairL_back
   kind: back
   rect:
-  - 0.4505
+  - 0.6825
   - 0.56
-  - 0.4675
+  - 0.6995
   - 0.64
 - name: T5_chairR_seat
   kind: seat
   rect:
-  - 0.7355
+  - 0.9675
   - 0.56
-  - 0.8255
+  - 1.0575
   - 0.64
 - name: T5_chairR_back
   kind: back
   rect:
-  - 0.8085
+  - 1.0405
   - 0.56
-  - 0.8255
-  - 0.64
-- name: T6_table
-  kind: table
-  rect:
-  - 1.0805
-  - 0.5265
-  - 1.2455
-  - 0.6735
-- name: T6_chairL_seat
-  kind: seat
-  rect:
-  - 0.9755
-  - 0.56
-  - 1.0655
-  - 0.64
-- name: T6_chairL_back
-  kind: back
-  rect:
-  - 0.9755
-  - 0.56
-  - 0.9925
-  - 0.64
-- name: T6_chairR_seat
-  kind: seat
-  rect:
-  - 1.2605
-  - 0.56
-  - 1.3505
-  - 0.64
-- name: T6_chairR_back
-  kind: back
-  rect:
-  - 1.3335
-  - 0.56
-  - 1.3505
+  - 1.0575
   - 0.64
 lanes:
   aisle_lo:
-  - 0.451
+  - 0.682
   - 0.214
   - 1.8
   - 0.526
   aisle_hi:
-  - 0.451
+  - 0.682
   - 0.673
   - 1.8
   - 0.987
   passage:
-  - 1.351
+  - 1.246
   - 0.37
   - 1.8
   - 0.83

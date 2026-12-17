@@ -224,7 +224,7 @@ class Traffic:
         self.episode = {'y': y, 'x': x, 'mode': mode, 'spot': spot, 'start': now}
         where = {'aisle_lo': '아래 통로', 'aisle_hi': '위 통로', 'passage': '오른쪽 세로 통로'}.get(lane, '열린 곳')
         if spot:
-            self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 마주침 → {y.robot["name"]}이(가) {table} 옆 모서리로 양보',
+            self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 마주침 → {y.robot["name"]}이(가) 양보 자리({table})로 양보',
                        (y, x))
         else:
             self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 길이 겹침 → {y.robot["name"]}이(가) 그 자리에서 기다림',
@@ -306,7 +306,7 @@ class Traffic:
                 if not arrived:
                     self.event(f'{y.robot["name"]}: 양보 자리에 못 들어감 (Nav2 {state}) — 그 자리에서 기다림', (y,), 'warn')
                 else:
-                    self.event(f'{y.robot["name"]} {t["table"]} 옆 모서리에 들어감', (y,))
+                    self.event(f'{y.robot["name"]} 양보 자리({t["table"]})에 들어감', (y,))
                 self.release(x)
             return
         if t['phase'] in ('parked', 'waiting'):
@@ -321,7 +321,7 @@ class Traffic:
                         self.finish()
                     else:
                         t.update(phase='backing', _fut=fut, _back_start=time.time())
-                        self.event(f'{y.robot["name"]} 모서리에서 {back:.2f} m 후진해 나옴', (y,))
+                        self.event(f'{y.robot["name"]} 양보 자리에서 {back:.2f} m 후진해 나옴', (y,))
                 else:
                     self.finish()
             return
