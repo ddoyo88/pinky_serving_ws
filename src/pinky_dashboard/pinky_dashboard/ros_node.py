@@ -193,6 +193,7 @@ class RobotNode(Node):
         self.hold_pub.publish(String(data=''))
         self.traffic = None             # this robot's part in a give-way episode (set by the traffic manager)
         self.route = []                 # serve_tour: current goal + every later stop (traffic/route, latched)
+        self.route_pocket = ''          # serve_tour: give-way pocket it can still take ('' = none now)
         self.create_subscription(String, 'traffic/route', self.on_route, QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cancel_client = self.create_client(CancelGoal, 'navigate_to_pose/_action/cancel_goal')
@@ -405,10 +406,18 @@ class RobotNode(Node):
         return future.result().get_result_async()
 
     def on_route(self, msg):
+        """serve_tour's rest of the tour: a list of points, or {"pts": [...], "pocket": name or ""}
+        (pocket = the give-way pocket it can still take: on a U-turn exit, before the half circle)."""
         try:
-            self.route = [tuple(p) for p in json.loads(msg.data or '[]')]
+            data = json.loads(msg.data or '[]')
         except ValueError:
-            self.route = []
+            data = []
+        if isinstance(data, dict):
+            self.route = [tuple(p) for p in data.get('pts', [])]
+            self.route_pocket = data.get('pocket') or ''
+        else:
+            self.route = [tuple(p) for p in data]
+            self.route_pocket = ''
 
     def remaining_plan(self, pose, ahead=None, route=False):
         """Where the robot will drive, from its own position: the Nav2 plan from the point nearest the

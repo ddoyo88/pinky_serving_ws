@@ -39,6 +39,8 @@ PAUSE_R = 1.2         # m: the other robot waits while the first drives in, if t
 CLEAR_D = 0.5         # m: clear = this far from the yielder's path and the pocket entry
 CLEAR_PATH = 1.2      # m of the yielder's path checked (its far end may be near the other robot's waiting zone)
 AHEAD_MIN = 0.15      # m: a crossing counts only if it is at least this far ahead on both plans
+WAIT_GAP = 0.45       # m: a meeting neither robot can give way at yet (no pocket) is left until they are this close
+MEET_AHEAD = 1.0      # m: ...and at most this far (further = not yet: each robot may still serve a table first)
 CLEAR_AHEAD = 1.0     # m of the passing robot's plan that must be clear too
 POCKET_TIMEOUT = 90.0
 CLEAR_TIMEOUT = 180.0
@@ -117,8 +119,7 @@ class Traffic:
         for i, a in enumerate(nodes):
             for b in nodes[i + 1:]:
                 hit = self.conflict(a, b)
-                if hit:
-                    self.begin(a, b, hit)
+                if hit and self.begin(a, b, hit):
                     return
 
     def touring(self, node):
@@ -153,7 +154,8 @@ class Traffic:
                     'lane': self.opposed_lane(A, B)}
         # crossing / merging ahead of both (not where they are now: a robot driving away is no conflict)
         d = np.linalg.norm(A[:, None, :] - B[None, :, :], axis=2)
-        d[(_arc(A)[:, None] < AHEAD_MIN) | (_arc(B)[None, :] < AHEAD_MIN)] = np.inf
+        ra, rb = _arc(A)[:, None], _arc(B)[None, :]
+        d[(ra < AHEAD_MIN) | (rb < AHEAD_MIN) | (ra > MEET_AHEAD) | (rb > MEET_AHEAD)] = np.inf
         i, j = np.unravel_index(int(d.argmin()), d.shape)
         if d[i, j] > CONFLICT_D:
             return None
@@ -183,15 +185,29 @@ class Traffic:
                 return name
         return None
 
-    def choose(self, pa, pb, at, lane=None):
-        """Who gives way, and where. Returns (a gives way?, pocket name or None, lane name or None)."""
+    def choose(self, pa, pb, at, lane=None, ea=None, eb=None):
+        """Who gives way, and where. Returns (a gives way?, pocket name or None, lane name or None).
+        ea / eb: the pocket each robot can take now (serve_tour on a U-turn exit: its pocket, '' = none);
+        None = not known (any pocket, the nearest)."""
         lane = lane or self.lane_at(at)
+        if lane and (ea is not None or eb is not None):
+            ca = self.spot_dist(pa, ea) if ea else None if ea is not None else self.nearest_spot(pa)
+            cb = self.spot_dist(pb, eb) if eb else None if eb is not None else self.nearest_spot(pb)
+            if ca and (not cb or ca[1] <= cb[1]):
+                return True, ca[0], lane
+            if cb:
+                return False, cb[0], lane
+            lane = None               # neither can reach a pocket: one waits where it is
         if lane:                      # one-robot section: the robot nearer a corner pocket goes in there
             sa, sb = self.nearest_spot(pa), self.nearest_spot(pb)
             return (True, sa[0], lane) if sa[1] <= sb[1] else (False, sb[0], lane)
         # open side: the robot further from the meeting point stops, the other goes on
         da, db = math.hypot(pa[0] - at[0], pa[1] - at[1]), math.hypot(pb[0] - at[0], pb[1] - at[1])
         return da >= db, None, None
+
+    def spot_dist(self, pose, name):
+        s = self.spots.get(name)
+        return (name, math.hypot(pose[0] - s['entry'][0], pose[1] - s['entry'][1])) if s else None
 
     def nearest_spot(self, pose):
         best = None
@@ -210,8 +226,17 @@ class Traffic:
         time.sleep(0.3)               # serve_tour sees the hold before its goal is cancelled
         node.cancel_all_goals()
 
+    def can_pocket(self, node):
+        """serve_tour tells which pocket it can still take; None for a robot not on a tour (any pocket)"""
+        return getattr(node, 'route_pocket', '') if self.touring(node) else None
+
     def begin(self, a, b, hit):
-        a_yields, spot, lane = self.choose(a.map_pose(), b.map_pose(), hit['at'], hit.get('lane'))
+        ea, eb = self.can_pocket(a), self.can_pocket(b)
+        a_yields, spot, lane = self.choose(a.map_pose(), b.map_pose(), hit['at'], hit.get('lane'), ea, eb)
+        pa, pb = a.map_pose(), b.map_pose()
+        if (not spot and ea == '' and eb == '' and hit.get('lane')
+                and math.hypot(pa[0] - pb[0], pa[1] - pb[1]) > WAIT_GAP):
+            return False          # both still on the way to a table: decide at the U-turn, where one can give way
         y, x = (a, b) if a_yields else (b, a)
         mode = 'pocket' if spot else 'wait'
         ypose = y.map_pose()
@@ -223,6 +248,7 @@ class Traffic:
                      '_path': path, '_resume': self.saved_goal(y)}
         self.episode = {'y': y, 'x': x, 'mode': mode, 'spot': spot, 'start': now}
         where = {'aisle_lo': '아래 통로', 'aisle_hi': '위 통로', 'passage': '오른쪽 세로 통로'}.get(lane, '열린 곳')
+        where += f' ({hit["at"][0]:.2f}, {hit["at"][1]:.2f}, {"정면" if hit["kind"] == "head-on" else "교차"})'
         if spot:
             self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 마주침 → {y.robot["name"]}이(가) 양보 자리({table})로 양보',
                        (y, x))
@@ -239,6 +265,9 @@ class Traffic:
             else:
                 x.traffic = {'role': 'pass', 'with': y.robot['name'], 'since': now}
             p = self.poses[spot]
+            if self.touring(y):       # serve_tour drives the outer lane into the pocket itself
+                y.traffic['self_drive'] = True
+                return True
             time.sleep(0.3)
             try:
                 y.go_to(spot, (p['x'], p['y'], p['yaw']), f'양보 ({table} 옆)')
@@ -249,6 +278,7 @@ class Traffic:
                 self.release(x)
         else:
             x.traffic = {'role': 'pass', 'with': y.robot['name'], 'since': now}
+        return True
 
     def resume(self, node):
         """Let a held robot go on: serve_tour re-sends its own goal; a dashboard command is re-sent here."""
@@ -271,11 +301,14 @@ class Traffic:
 
     def clear(self, y, x):
         t = y.traffic
-        path = np.array(t['_path'] or [])
+        if t.get('self_drive'):       # in the pocket: where it drives on from there (serve_tour's route)
+            path = np.array(self.plan_of(y, y.map_pose(), CLEAR_PATH) or [])
+        else:
+            path = np.array(t['_path'] or [])
         if len(path) > 1:
             path = path[_arc(path) <= CLEAR_PATH]
         pts = [tuple(p) for p in path]
-        if t.get('spot'):
+        if t.get('spot') and not t.get('self_drive'):
             pts.insert(0, tuple(self.spots[t['spot']]['entry']))
         if not pts:
             return True
@@ -300,6 +333,10 @@ class Traffic:
             state = y.nav['state']
             arrived = state == 'succeeded' and y.nav_target == t['spot']
             failed = state in ('aborted', 'canceled') and elapsed > 2.0
+            if t.get('self_drive'):
+                p, me = self.poses[t['spot']], y.map_pose()
+                arrived = bool(me) and math.hypot(me[0] - p['x'], me[1] - p['y']) < 0.08 and abs(getattr(y, 'odom_twist', (0, 0))[0]) < 0.01
+                failed = not self.touring(y)
             if arrived or failed or elapsed > POCKET_TIMEOUT:
                 t['phase'] = 'parked'
                 t['in_pocket'] = arrived
@@ -313,7 +350,7 @@ class Traffic:
             if self.clear(y, x) or elapsed > CLEAR_TIMEOUT:
                 if elapsed > CLEAR_TIMEOUT:
                     self.event(f'{x.robot["name"]}이(가) {CLEAR_TIMEOUT:.0f} s 넘게 비켜 주지 않음 — 그래도 출발', (y,), 'warn')
-                if t.get('in_pocket'):
+                if t.get('in_pocket') and not t.get('self_drive'):
                     back = self.spots[t['spot']]['back']
                     fut = y.back_up(back)
                     if fut is None:

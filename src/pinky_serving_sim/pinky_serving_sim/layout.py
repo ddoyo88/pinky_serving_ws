@@ -36,6 +36,7 @@ class Layout:
     poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
     tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
     routes: dict = field(default_factory=dict)   # serve pose -> loop poses to leave by the other aisle
+    exits: dict = field(default_factory=dict)    # serve pose -> U-turn exit (back-up, inner path, outer path via the pocket)
     loop_margin: float = 0.0                     # corner clearance (wall and chairs), m
     west_margin: float = 0.0                     # turning room at the loop's west end (chairs, wall), m
     yield_spots: dict = field(default_factory=dict)  # name -> pocket by an east-row table (traffic: give way there)
@@ -153,10 +154,17 @@ def loop_routes(out, c, table_x, chair_out):
         rect = (px - hw, py - rear, px + hw, py + front)
         name = 'yield_mid'
         label = c['loop']['yield_middle'] if isinstance(c['loop']['yield_middle'], str) else '가운데 양보 자리'
+        # from the lower aisle: drive in facing up, back out down to it
         out.poses[name] = (px, py, math.pi / 2)
         out.yield_spots[name] = {'table': label, 'entry': [round(px, 3), round(aisles['lo'], 3)],
                                  'back': round(py - aisles['lo'], 3), 'margin': round(rect[0] - mid_east - pad, 3),
                                  'rect': [round(v, 3) for v in rect]}
+        if mirror:   # by the wall it can be entered from either aisle: from the upper one facing down
+            qy = mid - (rear - front) / 2
+            out.poses[name + '_hi'] = (px, qy, -math.pi / 2)
+            out.yield_spots[name + '_hi'] = {'table': label, 'entry': [round(px, 3), round(aisles['hi'], 3)],
+                                             'back': round(aisles['hi'] - qy, 3), 'margin': round(rect[0] - mid_east - pad, 3),
+                                             'rect': [round(v, 3) for v in rect]}
         out.boxes.append(Box(f'zone_{name}', (px, (rect[1] + rect[3]) / 2, 0.0003), (2 * hw, rect[3] - rect[1], 0.0006),
                              (0.55, 0.55, 0.55), collide=False, alpha=0.35))
         obstacles.append(rect)
@@ -202,6 +210,7 @@ def loop_routes(out, c, table_x, chair_out):
         if cx > sx + 0.05:
             out.poses[f'clear_{name}'] = (cx, sy, 0.0)
             loop = [f'clear_{name}'] + loop
+
         out.routes[f'serve_{name}'] = loop
     # arriving at the other aisle's corner from the passage: face west
     out.poses['loop_corner_lo'] = (x, ylo, math.pi)
@@ -212,6 +221,93 @@ def loop_routes(out, c, table_x, chair_out):
     for k, (y0, y1) in edges.items():
         out.lanes[f'aisle_{k}'] = [round(v, 3) for v in (west_face, y0, fw, y1)]
     out.lanes['passage'] = [round(v, 3) for v in (mid_east, aisles['lo'], fw, aisles['hi'])]
+    if c['loop'].get('yield_mirror'):
+        uturn_exits(out, c, x, aisles, mid)
+
+
+def uturn_exits(out, c, x_inner, aisles, mid):
+    """Smooth U-turns round the middle row's east end (pocket by the wall, entered from either aisle).
+
+    The aisles (~313 mm) are too narrow to spin in with the tray (turning circle ~430 mm), so the robot
+    turns on a half circle of radius R centred on the middle row: the tray's outer corner swings out only
+    ~65 mm and stays clear of the top/bottom tables. Two lanes:
+      inner: centre (x_inner - R, mid), straight part at x_inner (between the middle row and the pocket)
+      outer: centre (pocket_x - R, mid), straight part at pocket_x by the wall = the give-way pocket. A robot
+             that gives way drives the outer lane to its middle, waits, then drives on (no reversing).
+    Entering from the top aisle leaves by the bottom one and vice versa. Paths are [x, y, yaw] every ~2 cm,
+    followed with Nav2 FollowPath (controller UTurn: short look-ahead, no spinning).
+    A serving stop too far east to lead into the half circle backs straight up first (BackUp).
+    """
+    R = mm(c['loop'].get('uturn_radius', 200))
+    lead = mm(c['loop'].get('uturn_lead', 200))       # length of the slant from the serving line onto the circle
+    fp = footprint(c)
+    front, rear = max(p[0] for p in fp), -min(p[0] for p in fp)
+    hw = max(abs(p[1]) for p in fp)
+    pad = mm(c['loop']['costmap_padding'])
+    # outer lane: the tray's outer corner (radius sqrt((R + hw)^2 + rear^2) from the centre) keeps padding + 10 mm off the wall
+    swing = math.hypot(R + hw, rear)
+    px = min(out.poses['yield_mid'][0], out.field[0] - pad - 0.01 - swing + R)
+    lanes = {'inner': x_inner - R, 'outer': px - R}
+    step = 0.02
+
+    def line(a, b):
+        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step))
+        yaw = math.atan2(b[1] - a[1], b[0] - a[0])
+        return [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, yaw) for k in range(n + 1)]
+
+    def arc(cx, cy, a0, a1, cw):
+        n = max(2, int(abs(a1 - a0) * R / step))
+        pts = []
+        for k in range(n + 1):
+            a = a0 + (a1 - a0) * k / n
+            pts.append((cx + R * math.cos(a), cy + R * math.sin(a), a - math.pi / 2 if cw else a + math.pi / 2))
+        return pts
+
+    def join(*parts):
+        out_pts = []
+        for p in parts:
+            for q in p:
+                if not out_pts or math.hypot(q[0] - out_pts[-1][0], q[1] - out_pts[-1][1]) > 1e-4:
+                    out_pts.append(q)
+        return [[round(v, 3) for v in q] for q in out_pts]
+
+    for name in out.tables:
+        sx, sy, _ = out.poses[f'serve_{name}']
+        down = sy > mid                               # top aisle: turn down (clockwise), leave by the bottom
+        y_in, y_out = mid + R if down else mid - R, mid - R if down else mid + R
+        exit_pose = 'loop_west_lo' if down else 'loop_west_hi'
+        e = {'then': [exit_pose], 'pocket': 'yield_mid_hi' if down else 'yield_mid',
+             'arc_x': {k: round(v, 3) for k, v in lanes.items()}, 'line_y': round(sy, 3)}
+        for lane, x0 in lanes.items():
+            start = x0 - lead
+            b = max(0.0, sx - start)                      # past the lead start: back up to it (a steep slant swings the tray)
+            s0 = (start, sy) if b else (sx, sy)
+            a0, a1 = (math.pi / 2, -math.pi / 2) if down else (-math.pi / 2, math.pi / 2)
+            circle = arc(x0, mid, a0, a1, cw=down)
+            tail = line((x0, y_out, math.pi), (lanes['inner'] - 0.05, y_out, math.pi))
+            path = join(line(s0, (x0, y_in)), circle, tail)
+            if lane == 'inner':
+                e['back'] = round(b, 3)
+                e['inner'] = path
+            else:
+                e['back_outer'] = round(b, 3)
+                half = arc(x0, mid, a0, 0.0, cw=down)
+                e['outer_a'] = join(line(s0, (x0, y_in)), half)
+                e['outer_b'] = join(arc(x0, mid, 0.0, a1, cw=down), tail)
+        out.exits[f'serve_{name}'] = e
+    # the pocket = middle of the outer lane, facing down (entered from the top aisle) or up (from the bottom)
+    pxo = lanes['outer'] + R
+    for name, yaw, aisle in (('yield_mid_hi', -math.pi / 2, 'hi'), ('yield_mid', math.pi / 2, 'lo')):
+        out.poses[name] = (pxo, mid, yaw)
+        y0, y1 = (mid - front, mid + rear) if yaw < 0 else (mid - rear, mid + front)
+        out.yield_spots[name] = {'table': out.yield_spots[name]['table'],
+                                 'entry': [round(lanes['outer'] - lead, 3), round(aisles[aisle], 3)],
+                                 'back': 0.0, 'margin': 0.0, 'rect': [round(v, 3) for v in (pxo - hw, y0, pxo + hw, y1)]}
+    out.routes = {}
+    for b in out.boxes:                                   # floor mark: where a robot waits in the pocket
+        if b.name == 'zone_yield_mid':
+            b.center = (pxo, mid, b.center[2])
+            b.size = (2 * hw, front + rear + (rear - front), b.size[2])
 
 
 def tray_box(raw):

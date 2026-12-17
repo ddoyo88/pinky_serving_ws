@@ -6,16 +6,18 @@
   ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip the loop exit after serving stops
 
 Serving stops are reached by Nav2's shortest path (always entering the aisle heading +x). Afterwards the
-robot takes the loop exit in config/poses.yaml `routes`, one goal at a time: forward to the east corner
-of its aisle (turn there), along the east passage to the other aisle's corner (turn to face west), then
-to that aisle's west end. Entering low leaves high and vice versa; no spinning or reversing in an aisle.
+robot leaves by a U-turn round the middle row's east end (config/poses.yaml `exits`): back straight up if
+the stop is past the lead-in, then FollowPath (controller UTurn) along a half circle into the other aisle
+(entering low leaves high and vice versa), then to that aisle's west end. The aisles are too narrow to spin
+in with the tray, so there is no spinning in an aisle.
 
 Traffic: while the dashboard holds this robot (topic traffic/hold: 'wait' or 'yield:<pocket>', see
-pinky_dashboard/traffic.py) the tour pauses — the dashboard cancels the goal and may park the robot in a
-give-way pocket — and when the hold is released ('') the interrupted goal is sent again. Held time
-does not count against --timeout. The rest of the tour (current goal and every later stop, as map
-points) is published on traffic/route (JSON, latched) so the dashboard can see where the robot will go
-next, not only its current Nav2 goal.
+pinky_dashboard/traffic.py) the tour stops where it is, and when the hold is released ('') it carries on
+(a goal is sent again, a path from the point nearest the robot). 'yield:<pocket>' during a U-turn exit,
+before the half circle: the robot takes the outer lane instead, stops in the pocket by the wall (its
+middle), waits for the release and drives on — no reversing. Held time does not count against --timeout.
+The rest of the tour (map points) and whether the robot can still take the pocket are published on
+traffic/route (JSON {"pts": [...], "pocket": name or ""}, latched) for the dashboard.
 
 Needs cafe_sim.launch.py running (nav:=true). Error is measured against /ground_truth
 (the simulator's true pose), so AMCL drift shows up too. Exit code 1 if any stop fails.
@@ -30,11 +32,14 @@ import rclpy
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Path as PathMsg
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
+from tf2_ros import Buffer, TransformListener
+from rclpy.time import Time
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
-TABLES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']
+TABLES = ['T1', 'T2', 'T3', 'T4', 'T5']
 DEFAULT = [s for t in TABLES for s in ('pickup', f'serve_{t}')]   # + --home at the end
 
 
@@ -44,6 +49,18 @@ def pose_msg(nav, p):
     m.header.stamp = nav.get_clock().now().to_msg()
     m.pose.position.x, m.pose.position.y = float(p['x']), float(p['y'])
     m.pose.orientation.z, m.pose.orientation.w = math.sin(p['yaw'] / 2), math.cos(p['yaw'] / 2)
+    return m
+
+
+def path_msg(nav, pts):
+    m = PathMsg()
+    m.header.frame_id = 'map'
+    m.header.stamp = nav.get_clock().now().to_msg()
+    m.poses = [pose_msg(nav, {'x': x, 'y': y, 'yaw': yaw}) for x, y, yaw in pts]
+    # stamp 0 = latest transform (this node runs on wall time, the simulator's TF on sim time)
+    m.header.stamp = Time().to_msg()
+    for q in m.poses:
+        q.header.stamp = m.header.stamp
     return m
 
 
@@ -58,7 +75,8 @@ def main():
         a.stops = DEFAULT + [a.home]
     data = yaml.safe_load((Path(get_package_share_directory('pinky_serving_sim')) / 'config' / 'poses.yaml')
                           .read_text())
-    poses, routes = data['poses'], ({} if a.no_exit else data.get('routes', {}))
+    poses = data['poses']
+    exits = {} if a.no_exit else data.get('exits', {})
 
     rclpy.init()
     nav = BasicNavigator()
@@ -83,39 +101,174 @@ def main():
         return time.monotonic() - t
     nav.waitUntilNav2Active(localizer='amcl')
 
+    tf = Buffer()
+    TransformListener(tf, nav)
+
+    def where():
+        """map -> base_footprint (x, y, yaw) or None"""
+        try:
+            t = tf.lookup_transform('map', 'base_footprint', Time())
+        except Exception:
+            return None
+        q = t.transform.rotation
+        return (t.transform.translation.x, t.transform.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+
+    def publish_route(pts, pocket=''):
+        route_pub.publish(String(data=json.dumps({'pts': [[round(p[0], 3), round(p[1], 3)] for p in pts],
+                                                  'pocket': pocket})))
+
+    def later_points(k):
+        """map points of the tour after leg k (goals and exit paths)"""
+        out = []
+        for _, kind, what in legs[k + 1:]:
+            if kind == 'goal':
+                out.append((poses[what]['x'], poses[what]['y']))
+            else:
+                out += [(p[0], p[1]) for p in what['inner'][::5]] + [(poses[n]['x'], poses[n]['y']) for n in what['then']]
+        return out
+
+    class Clock:
+        def __init__(self):
+            self.t0, self.held = time.monotonic(), 0.0
+
+        def over(self):
+            return time.monotonic() - self.t0 - self.held > a.timeout
+
+    def run(start, clock, interruptible=True, tick=None):
+        """Run one Nav2 task to the end. Returns 'ok', 'failed' or 'held' (hold came: task cancelled)."""
+        start()
+        while not nav.isTaskComplete():
+            rclpy.spin_once(nav, timeout_sec=0.05)
+            if tick:
+                tick()
+            if interruptible and hold['v']:
+                nav.cancelTask()
+                while not nav.isTaskComplete():
+                    rclpy.spin_once(nav, timeout_sec=0.05)
+                return 'held'
+            if clock.over():
+                nav.cancelTask()
+        return 'ok' if nav.getResult() == TaskResult.SUCCEEDED else 'failed'
+
+    def go(name, clock):
+        p = poses[name]
+        while True:
+            clock.held += wait_release()
+            r = run(lambda: nav.goToPose(pose_msg(nav, p)), clock)
+            if r != 'held':
+                return r
+
+    def follow(pts, clock, label):
+        """FollowPath (UTurn controller); after a hold, again from the path point nearest the robot."""
+        rest = pts
+        while True:
+            clock.held += wait_release()
+            me = where()
+            if me:
+                k = min(range(len(rest)), key=lambda i: math.hypot(rest[i][0] - me[0], rest[i][1] - me[1]))
+                rest = rest[k:]
+            if len(rest) < 2:
+                return 'ok'
+            r = run(lambda: nav.followPath(path_msg(nav, rest), controller_id='UTurn'), clock)
+            if r != 'held':
+                return r
+            print(f'  {label}: held on the path — waiting', flush=True)
+
+    def back(dist, line_y, clock):
+        """Back straight up `dist` m along the serving line (y = line_y), facing +x: FollowPath with the
+        Reverse controller, so a heading error at the stop is corrected instead of drifting into a table."""
+        me = where()
+        if dist <= 0.005 or me is None:
+            return 'ok'
+        x0, x1 = me[0], me[0] - dist
+        n = max(2, int(dist / 0.02))
+        pts = [(x0 + (x1 - x0) * i / n, me[1] + (line_y - me[1]) * min(1.0, 3.0 * i / n), 0.0) for i in range(n + 1)]
+        return run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse'), clock, interruptible=False)
+
+    def exit_leg(e, k, clock):
+        """U-turn exit after a serving stop. Returns (result, gave-way seconds)."""
+        then_pts = [(poses[n]['x'], poses[n]['y']) for n in e['then']] + later_points(k)
+        pocket = e['pocket']
+        x_arc = e['arc_x']['inner']                      # half circle starts here (x of its centre)
+        publish_route([(p[0], p[1]) for p in e['inner']] + then_pts, pocket)
+        yielding = hold['v'].startswith('yield')
+        r = back(e['back_outer'] if yielding else e['back'], e['line_y'], clock)
+        if r != 'ok':
+            return r, 0.0
+        yielding = yielding or hold['v'].startswith('yield')
+        gave = 0.0
+        if not yielding:
+            pts = e['inner']
+            flag = {'on': True}
+
+            def past_lead():                              # on the half circle: the pocket is no longer an option
+                me = where()
+                if flag['on'] and me and me[0] >= x_arc - 0.02:
+                    flag['on'] = False
+                    publish_route([(p[0], p[1]) for p in pts] + then_pts)
+            while True:
+                r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='UTurn'), clock, tick=past_lead)
+                if r != 'held':
+                    break
+                me = where()
+                if hold['v'].startswith('yield') and me and me[0] < x_arc - 0.02:
+                    yielding = True                       # still on the lead-in: take the outer lane
+                    break
+                t = time.monotonic()
+                clock.held += wait_release()
+                gave += time.monotonic() - t
+                if me:
+                    k2 = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - me[0], pts[i][1] - me[1]))
+                    pts = pts[k2:]
+                if len(pts) < 2:
+                    r = 'ok'
+                    break
+            if not yielding:
+                publish_route(then_pts)
+                if r != 'ok':
+                    return r, gave
+        if yielding:
+            arc = [p for p in e['outer_a'] if p[0] >= e['arc_x']['outer'] - 1e-3]
+            me = where() or e['outer_a'][0]
+            lead = [(me[0] + (arc[0][0] - me[0]) * i / 15, me[1] + (arc[0][1] - me[1]) * i / 15,
+                     math.atan2(arc[0][1] - me[1], arc[0][0] - me[0])) for i in range(16)]
+            print(f'  giving way in {pocket} (outer lane)', flush=True)
+            publish_route([(p[0], p[1]) for p in lead + arc])
+            r = run(lambda: nav.followPath(path_msg(nav, lead + arc), controller_id='UTurn'), clock, interruptible=False)
+            if r != 'ok':
+                return r, gave
+            publish_route([(p[0], p[1]) for p in e['outer_b']] + then_pts)
+            t = time.monotonic()
+            clock.held += wait_release()
+            gave += time.monotonic() - t
+            r = follow(e['outer_b'], clock, 'outer lane')
+            publish_route(then_pts)
+            if r != 'ok':
+                return r, gave
+        for n in e['then']:
+            r = go(n, clock)
+            if r != 'ok':
+                return r, gave
+        return 'ok', gave
+
     rows, ok_all = [], True
     legs = []
     for name in a.stops:
-        legs.append((name, [name]))
-        if name in routes:
-            legs.append((f'exit_{name[6:]}', routes[name]))   # e.g. exit_T3: loop_east_lo, loop_corner_hi, loop_west_hi
-    order = [n for _, names in legs for n in names]     # every goal of the tour, in order
-    first = 0                                           # index in `order` of this leg's first goal
-    for label, names in legs:
-        t0 = time.monotonic()
-        held_total = 0.0
-        for i, n in enumerate(names):                # one goal at a time: turn at the corners, not before them
-            p = poses[n]
-            route_pub.publish(String(data=json.dumps([[poses[k]['x'], poses[k]['y']] for k in order[first + i:]])))
-            while True:
-                held_total += wait_release()
-                nav.goToPose(pose_msg(nav, p))
-                held = False
-                while not nav.isTaskComplete():
-                    rclpy.spin_once(nav, timeout_sec=0.1)
-                    held = held or bool(hold['v'])
-                    if not held and time.monotonic() - t0 - held_total > a.timeout:
-                        nav.cancelTask()
-                if held or hold['v']:                # given way (goal cancelled by the dashboard): send it again
-                    if nav.getResult() == TaskResult.SUCCEEDED and not hold['v']:
-                        break
-                    held_total += wait_release()
-                    continue
-                break
-            if nav.getResult() != TaskResult.SUCCEEDED:
-                break
-        first += len(names)
-        result = nav.getResult()
+        legs.append((name, 'goal', name))
+        if name in exits:
+            legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
+    for k, (label, kind, what) in enumerate(legs):
+        clock = Clock()
+        if kind == 'goal':
+            p = poses[what]
+            publish_route([(p['x'], p['y'])] + later_points(k))
+            r = go(what, clock)
+            gave = clock.held
+        else:
+            p = poses[what['then'][-1]]
+            r, gave = exit_leg(what, k, clock)
+            gave = max(gave, clock.held)
         for _ in range(5):
             rclpy.spin_once(nav, timeout_sec=0.05)
         m = truth.get('m')
@@ -126,13 +279,13 @@ def main():
             yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
             err = math.hypot(m.pose.position.x - p['x'], m.pose.position.y - p['y'])
             yaw_err = abs(math.degrees(math.atan2(math.sin(yaw - p['yaw']), math.cos(yaw - p['yaw']))))
-        ok = result == TaskResult.SUCCEEDED
+        ok = r == 'ok'
         ok_all &= ok
-        rows.append((label, 'OK' if ok else str(result), time.monotonic() - t0, err * 1000, yaw_err, held_total))
+        rows.append((label, 'OK' if ok else 'FAILED', time.monotonic() - clock.t0, err * 1000, yaw_err, gave))
         print(f'{label:10s} {rows[-1][1]:10s} {rows[-1][2]:5.1f}s  pos err {err * 1000:5.0f} mm  yaw err {yaw_err:4.1f}°'
-              + (f'  (gave way {held_total:.1f}s)' if held_total else ''), flush=True)
+              + (f'  (gave way {gave:.1f}s)' if gave else ''), flush=True)
 
-    route_pub.publish(String(data='[]'))
+    publish_route([])
     for _ in range(3):
         rclpy.spin_once(nav, timeout_sec=0.05)
     print('\n| stop | result | time (s) | position error (mm) | heading error (°) | gave way (s) |\n|---|---|---|---|---|---|')

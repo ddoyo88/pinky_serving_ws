@@ -96,14 +96,14 @@ def test_meeting_in_top_aisle_inner_robot_takes_the_pocket():
     t = chooser()
     inner, outer = (1.4, HI, math.pi), (0.6, HI, 0.0)
     a_yields, spot, lane = t.choose(outer, inner, (1.0, HI))
-    assert (a_yields, spot, lane) == (False, 'yield_mid', 'aisle_hi')
+    assert (a_yields, spot, lane) == (False, 'yield_mid_hi', 'aisle_hi')   # from the top aisle: the top entry
 
 
 def test_meeting_in_east_passage_robot_nearer_the_pocket_yields():
     t = chooser()
     going_up, going_down = (CX, LO + 0.13, math.pi / 2), (CX, HI - 0.03, -math.pi / 2)
-    # one pocket (where T6 was, entered from the lower aisle): the robot nearer its entry gives way
-    assert t.choose(going_up, going_down, (CX, (LO + HI) / 2)) == (True, 'yield_mid', 'passage')
+    # one pocket by the wall, entered from either aisle: the robot nearer an entry gives way there
+    assert t.choose(going_up, going_down, (CX, (LO + HI) / 2)) == (False, 'yield_mid_hi', 'passage')
 
 
 def test_meeting_on_open_west_side_further_robot_waits():
@@ -116,14 +116,14 @@ def test_meeting_on_open_west_side_further_robot_waits():
 
 def test_this_run_robot1_at_corner_robot2_entering_top_aisle_from_west():
     # 서빙 1 at the top-right corner heading west, 서빙 2 coming from waiting_2 into the top aisle:
-    # their closest points are at the aisle mouth (open), but they meet inside the aisle -> 서빙 1 (nearer the pocket) to yield_mid
+    # their closest points are at the aisle mouth (open), but they meet inside the aisle -> 서빙 1 (nearer the pocket) to yield_mid_hi
     t = chooser()
     a = FakeNode((CX - 0.06, HI - 0.02, math.pi), (WEST, HI))
     b = FakeNode((W2[0] + 0.12, W2[1] - 0.03, 0.0), (T2[0] + 0.04, HI))
     hit = t.conflict(a, b)
     assert hit and hit['lane'] == 'aisle_hi'
     a_yields, spot, lane = t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])
-    assert (a_yields, spot) == (True, 'yield_mid')
+    assert (a_yields, spot) == (True, 'yield_mid_hi')
 
 
 def test_crossing_at_aisle_mouth_is_open_side():
@@ -135,9 +135,9 @@ def test_crossing_at_aisle_mouth_is_open_side():
 
 
 def test_robot_turning_at_corner_with_next_stop_west_meets_robot_in_aisle():
-    # 서빙 1 turning at the top-right corner, its Nav2 plan nearly done, the tour continues west along the
-    # top aisle; 서빙 2 comes east along the top aisle towards T2 -> head-on in the aisle. The pocket is by the
-    # wall (east of the corner), so 서빙 1 (nearer its entry) waits there and 서빙 2 passes on the inside
+    # 서빙 1 already turning at the top-right corner, the tour continues west along the top aisle; 서빙 2 comes
+    # east along the top aisle -> head-on in the aisle. 서빙 2 (still before its U-turn, nearer the outer-lane
+    # entry) gives way in the pocket by the wall; 서빙 1 cannot (it is on its half circle already)
     t = chooser()
     a = FakeNode((CX + 0.08, HI + 0.12, -2.1), (CX, HI))          # plan: last few cm to the corner
     a.route_rest = FakeNode((CX, HI, math.pi), (WEST, HI)).plan
@@ -145,7 +145,18 @@ def test_robot_turning_at_corner_with_next_stop_west_meets_robot_in_aisle():
     b = FakeNode((CX - 0.4, HI, 0.0), (T2[0], HI))                 # heading east to serve T2
     hit = t.conflict(a, b)
     assert hit and hit['lane'] == 'aisle_hi'
-    assert t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])[:2] == (True, 'yield_mid')
+    assert t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])[:2] == (False, 'yield_mid_hi')
+
+
+def test_only_a_robot_that_can_still_take_the_pocket_gives_way_there():
+    # serve_tour says which pocket each robot can still take (traffic/route "pocket"): on a U-turn exit,
+    # before its half circle. The one that can goes there even if it is further from the entry.
+    t = chooser()
+    near, far = (1.0, HI, 0.0), (0.6, LO, 0.0)
+    assert t.choose(near, far, (CX, 0.6), 'passage', '', 'yield_mid')[:2] == (False, 'yield_mid')
+    assert t.choose(near, far, (CX, 0.6), 'passage', 'yield_mid_hi', 'yield_mid')[:2] == (True, 'yield_mid_hi')
+    # neither can: the one further from the meeting point waits where it is
+    assert t.choose(near, far, (CX, 0.6), 'passage', '', '') == (False, None, None)
 
 
 def test_dashboard_map_carries_traffic_data():
@@ -153,5 +164,5 @@ def test_dashboard_map_carries_traffic_data():
     import pathlib
     from pinky_dashboard import cafe_map
     info = cafe_map.load(pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim')['info']
-    assert set(info['yield']) == {'yield_mid'}
+    assert set(info['yield']) == {'yield_mid', 'yield_mid_hi'}
     assert set(info['lanes']) == {'aisle_lo', 'aisle_hi', 'passage'}

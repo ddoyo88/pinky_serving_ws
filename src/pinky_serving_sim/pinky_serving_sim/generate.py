@@ -91,6 +91,10 @@ def write_poses(lay, path):
     if lay.routes:
         text += '# routes: after a serving stop, go to these poses one by one (straight ahead past the chairs, corner of this aisle, corner of the other aisle, its west end)\n'
         data['routes'] = lay.routes
+    if lay.exits:
+        text += ('# exits: after a serving stop: back up `back` m (if any), then FollowPath `inner` (U-turn round the middle row),\n'
+                 '#   or to give way `outer_a` (into the pocket by the wall), wait, `outer_b`; then the poses in `then`\n')
+        data['exits'] = lay.exits
     if lay.yield_spots:
         text += ('# yield: pockets where one robot gives way (pinky_dashboard traffic). Drive in from `entry` (the loop corner),\n'
                  '#   back out `back` m to it; margin = costmap clearance left on each side (corner turning circle / wall)\n')

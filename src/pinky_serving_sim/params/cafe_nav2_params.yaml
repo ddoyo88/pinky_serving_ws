@@ -125,10 +125,76 @@ controller_server:
       cancel_deceleration: 3.2               # [m/s^2] 취소 시 적용할 감속도
       interpolate_curvature_after_goal: false # 목표 도달 후 경로 곡률 보간을 계속할지 여부
 
+
+    # U턴 전용 (serve_tour가 FollowPath controller_id=UTurn 으로 보냄): 반지름 0.2 m 반원을 그대로 따라감
+    UTurn:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      stateful: true
+      desired_linear_vel: 0.08
+      allow_reversing: false
+      max_angular_accel: 3.2
+      lookahead_dist: 0.08
+      use_velocity_scaled_lookahead_dist: false
+      min_lookahead_dist: 0.06
+      max_lookahead_dist: 0.12
+      curvature_lookahead_dist: 0.08
+      use_fixed_curvature_lookahead: true
+      use_rotate_to_heading: false
+      rotate_to_heading_min_angle: 0.35
+      rotate_to_heading_angular_vel: 1.0
+      use_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.1
+      regulated_linear_scaling_min_speed: 0.05
+      use_cost_regulated_linear_velocity_scaling: false
+      cost_scaling_dist: 0.6
+      cost_scaling_gain: 1.5
+      inflation_cost_scaling_factor: 3.0
+      approach_velocity_scaling_dist: 0.1
+      min_approach_linear_velocity: 0.04
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      max_robot_pose_search_dist: 0.5
+      transform_tolerance: 0.2
+      use_cancel_deceleration: false
+      cancel_deceleration: 3.2
+      interpolate_curvature_after_goal: false
+    # 후진 전용 (serve_tour: 서빙 위치에서 통로 줄을 따라 뒤로, 방향 오차를 바로잡으며)
+    Reverse:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      stateful: true
+      desired_linear_vel: 0.06
+      allow_reversing: true
+      max_angular_accel: 3.2
+      lookahead_dist: 0.08
+      use_velocity_scaled_lookahead_dist: false
+      min_lookahead_dist: 0.06
+      max_lookahead_dist: 0.12
+      curvature_lookahead_dist: 0.08
+      use_fixed_curvature_lookahead: true
+      use_rotate_to_heading: false
+      rotate_to_heading_min_angle: 0.35
+      rotate_to_heading_angular_vel: 1.0
+      use_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.1
+      regulated_linear_scaling_min_speed: 0.05
+      use_cost_regulated_linear_velocity_scaling: false
+      cost_scaling_dist: 0.6
+      cost_scaling_gain: 1.5
+      inflation_cost_scaling_factor: 3.0
+      approach_velocity_scaling_dist: 0.1
+      min_approach_linear_velocity: 0.04
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      max_robot_pose_search_dist: 0.5
+      transform_tolerance: 0.2
+      use_cancel_deceleration: false
+      cancel_deceleration: 3.2
+      interpolate_curvature_after_goal: false
+
     # ==========================================================
     # 2. 컨트롤러 서버 공통 설정
     # ==========================================================
-    controller_plugins: ["FollowPath"]           # 메인 주행 플러그인 (위에서 설정한 이름)
+    controller_plugins: ["FollowPath", "UTurn", "Reverse"]           # 메인 주행 플러그인 (위에서 설정한 이름)
     controller_frequency: 20.0                   # [Hz] 제어 명령(cmd_vel)을 1초에 20번 내보냄
     action_server_result_timeout: 10.0           # [s] 액션 서버 결과 대기 최대 시간
     autostart_node: false                        # 노드 켤 때 자동 활성화 여부
@@ -181,7 +247,7 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
-      resolution: 0.05
+      resolution: 0.01   # cafe: 60 mm serving gap, coarse cells smear tables into the footprint
       #robot_radius: 0.22
       footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
       plugins: ["voxel_layer", "inflation_layer"]
@@ -217,14 +283,14 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      footprint_padding: 0.03
+      footprint_padding: 0.02
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_footprint
       #robot_radius: 0.22
       footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
-      resolution: 0.05
+      resolution: 0.02
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       obstacle_layer:
