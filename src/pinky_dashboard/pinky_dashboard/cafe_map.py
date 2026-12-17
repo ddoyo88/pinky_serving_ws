@@ -46,6 +46,7 @@ def load(share=None):
             'field': [v / 1000 for v in layout['field']['size']],
             'tables': tables, 'zones': zones,
             'poses': {n: {'x': p['x'], 'y': p['y'], 'yaw': p['yaw']} for n, p in poses.items()},
+            'furniture': pose_file.get('furniture', []),   # exact table / chair outlines (generate)
             'yield': pose_file.get('yield', {}),        # give-way pockets (traffic)
             'lanes': pose_file.get('lanes', {}),        # one-robot sections (traffic)
             'footprint': footprint,

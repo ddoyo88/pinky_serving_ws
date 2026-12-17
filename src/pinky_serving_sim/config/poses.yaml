@@ -4,6 +4,7 @@
 # routes: after a serving stop, go to these poses one by one (straight ahead past the chairs, corner of this aisle, corner of the other aisle, its west end)
 # yield: pockets where one robot gives way (pinky_dashboard traffic). Drive in from `entry` (the loop corner),
 #   back out `back` m to it; margin = costmap clearance left on each side (corner turning circle / wall)
+# furniture: exact table / chair seat / backrest outlines [x0, y0, x1, y1] (dashboard map draws them over the 1 cm grid)
 # lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass
 poses:
   serve_T1:
@@ -154,6 +155,217 @@ yield:
     - 0.03
     - 1.727
     - 0.272
+furniture:
+- name: T1_table
+  kind: table
+  rect:
+  - 0.5555
+  - 0.9865
+  - 0.7205
+  - 1.1335
+- name: T1_chairL_seat
+  kind: seat
+  rect:
+  - 0.4505
+  - 1.02
+  - 0.5405
+  - 1.1
+- name: T1_chairL_back
+  kind: back
+  rect:
+  - 0.4505
+  - 1.02
+  - 0.4675
+  - 1.1
+- name: T1_chairR_seat
+  kind: seat
+  rect:
+  - 0.7355
+  - 1.02
+  - 0.8255
+  - 1.1
+- name: T1_chairR_back
+  kind: back
+  rect:
+  - 0.8085
+  - 1.02
+  - 0.8255
+  - 1.1
+- name: T2_table
+  kind: table
+  rect:
+  - 1.0805
+  - 0.9865
+  - 1.2455
+  - 1.1335
+- name: T2_chairL_seat
+  kind: seat
+  rect:
+  - 0.9755
+  - 1.02
+  - 1.0655
+  - 1.1
+- name: T2_chairL_back
+  kind: back
+  rect:
+  - 0.9755
+  - 1.02
+  - 0.9925
+  - 1.1
+- name: T2_chairR_seat
+  kind: seat
+  rect:
+  - 1.2605
+  - 1.02
+  - 1.3505
+  - 1.1
+- name: T2_chairR_back
+  kind: back
+  rect:
+  - 1.3335
+  - 1.02
+  - 1.3505
+  - 1.1
+- name: T3_table
+  kind: table
+  rect:
+  - 0.5555
+  - 0.0665
+  - 0.7205
+  - 0.2135
+- name: T3_chairL_seat
+  kind: seat
+  rect:
+  - 0.4505
+  - 0.1
+  - 0.5405
+  - 0.18
+- name: T3_chairL_back
+  kind: back
+  rect:
+  - 0.4505
+  - 0.1
+  - 0.4675
+  - 0.18
+- name: T3_chairR_seat
+  kind: seat
+  rect:
+  - 0.7355
+  - 0.1
+  - 0.8255
+  - 0.18
+- name: T3_chairR_back
+  kind: back
+  rect:
+  - 0.8085
+  - 0.1
+  - 0.8255
+  - 0.18
+- name: T4_table
+  kind: table
+  rect:
+  - 1.0805
+  - 0.0665
+  - 1.2455
+  - 0.2135
+- name: T4_chairL_seat
+  kind: seat
+  rect:
+  - 0.9755
+  - 0.1
+  - 1.0655
+  - 0.18
+- name: T4_chairL_back
+  kind: back
+  rect:
+  - 0.9755
+  - 0.1
+  - 0.9925
+  - 0.18
+- name: T4_chairR_seat
+  kind: seat
+  rect:
+  - 1.2605
+  - 0.1
+  - 1.3505
+  - 0.18
+- name: T4_chairR_back
+  kind: back
+  rect:
+  - 1.3335
+  - 0.1
+  - 1.3505
+  - 0.18
+- name: T5_table
+  kind: table
+  rect:
+  - 0.5555
+  - 0.5265
+  - 0.7205
+  - 0.6735
+- name: T5_chairL_seat
+  kind: seat
+  rect:
+  - 0.4505
+  - 0.56
+  - 0.5405
+  - 0.64
+- name: T5_chairL_back
+  kind: back
+  rect:
+  - 0.4505
+  - 0.56
+  - 0.4675
+  - 0.64
+- name: T5_chairR_seat
+  kind: seat
+  rect:
+  - 0.7355
+  - 0.56
+  - 0.8255
+  - 0.64
+- name: T5_chairR_back
+  kind: back
+  rect:
+  - 0.8085
+  - 0.56
+  - 0.8255
+  - 0.64
+- name: T6_table
+  kind: table
+  rect:
+  - 1.0805
+  - 0.5265
+  - 1.2455
+  - 0.6735
+- name: T6_chairL_seat
+  kind: seat
+  rect:
+  - 0.9755
+  - 0.56
+  - 1.0655
+  - 0.64
+- name: T6_chairL_back
+  kind: back
+  rect:
+  - 0.9755
+  - 0.56
+  - 0.9925
+  - 0.64
+- name: T6_chairR_seat
+  kind: seat
+  rect:
+  - 1.2605
+  - 0.56
+  - 1.3505
+  - 0.64
+- name: T6_chairR_back
+  kind: back
+  rect:
+  - 1.3335
+  - 0.56
+  - 1.3505
+  - 0.64
 lanes:
   aisle_lo:
   - 0.451

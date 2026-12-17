@@ -6,15 +6,25 @@ import numpy as np
 from pinky_dashboard.traffic import Traffic
 
 
-# positions below were written for the old 2400×1800 floor; the cafe is the same layout scaled to
-# 1800×1200 (x × 0.75, y × 2/3), so every test position is scaled the same way
-SX, SY = 0.75, 2 / 3
+# positions come from the generated layout (poses.yaml), so the tests follow cafe_layout.yaml;
+# distances between the two robots stay physical (the robots are real size whatever the cafe)
+def _poses_file():
+    import pathlib
+    import yaml
+    return yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim' / 'config' / 'poses.yaml').read_text())
+
+
+_P = _poses_file()['poses']
+CX = _P['loop_corner_hi']['x']                       # loop corner x (east passage)
+HI, LO = _P['loop_corner_hi']['y'], _P['loop_corner_lo']['y']      # top / bottom aisle centre lines
+WEST = _P['loop_west_hi']['x']                       # west end of the loop exit
+W1 = (_P['waiting_1']['x'], _P['waiting_1']['y'])
+W2 = (_P['waiting_2']['x'], _P['waiting_2']['y'])
+T2 = (_P['serve_T2']['x'], _P['serve_T2']['y'])
 
 
 class FakeNode:
     def __init__(self, pose, goal, state='navigating'):
-        pose = (pose[0] * SX, pose[1] * SY) + tuple(pose[2:])
-        goal = (goal[0] * SX, goal[1] * SY)
         self.pose = pose
         self.nav = {'state': state}
         n = max(2, int(math.hypot(goal[0] - pose[0], goal[1] - pose[1]) / 0.025))
@@ -37,37 +47,34 @@ def manager():
     return object.__new__(Traffic)      # no fleet, no thread: only the geometry
 
 
-AISLE = 1.245
-
-
 def test_head_on_in_aisle():
-    a = FakeNode((2.0, AISLE, math.pi), (0.6, AISLE))      # westbound
-    b = FakeNode((1.0, AISLE, 0.0), (1.8, AISLE))          # eastbound, to serve T2
+    a = FakeNode((CX - 0.1, HI, math.pi), (WEST, HI))      # westbound
+    b = FakeNode((0.6, HI, 0.0), (T2[0], HI))              # eastbound, to serve T2
     assert manager().conflict(a, b)['kind'] == 'head-on'
 
 
 def test_crossing_ahead_of_both():
-    a = FakeNode((0.3, 0.45, 0.0), (1.2, 1.25))            # waiting_1 -> top aisle
-    b = FakeNode((0.3, 1.35, 0.0), (1.2, 0.55))            # waiting_2 -> bottom aisle
+    a = FakeNode(W1 + (0.0,), (0.75, HI))                  # waiting_1 -> top aisle mouth
+    b = FakeNode(W2 + (0.0,), (0.75, LO))                  # waiting_2 -> bottom aisle mouth
     assert manager().conflict(a, b)['kind'] == 'crossing'
 
 
 def test_following_is_not_a_conflict():
-    a = FakeNode((0.8, AISLE, 0.0), (1.9, AISLE))
-    b = FakeNode((1.3, AISLE, 0.0), (2.0, AISLE))
+    a = FakeNode((0.6, HI, 0.0), (1.4, HI))
+    b = FakeNode((0.9, HI, 0.0), (1.5, HI))
     assert manager().conflict(a, b) is None
 
 
 def test_driving_apart_is_not_a_conflict():
     # scenario 2 false alarm: one leaves the corner westwards, the other goes down the passage below it
-    a = FakeNode((2.081, AISLE, math.pi), (0.6, AISLE))
-    b = FakeNode((2.081, AISLE - 0.3, -math.pi / 2), (2.081, 0.555))
+    a = FakeNode((CX, HI, math.pi), (WEST, HI))
+    b = FakeNode((CX, HI - 0.3, -math.pi / 2), (CX, LO))
     assert manager().conflict(a, b) is None
 
 
 def test_idle_robot_is_ignored():
-    a = FakeNode((2.0, AISLE, math.pi), (0.6, AISLE))
-    b = FakeNode((1.0, AISLE, 0.0), (1.8, AISLE), state='succeeded')
+    a = FakeNode((CX - 0.1, HI, math.pi), (WEST, HI))
+    b = FakeNode((0.6, HI, 0.0), (T2[0], HI), state='succeeded')
     assert manager().conflict(a, b) is None
 
 
@@ -87,22 +94,22 @@ def chooser():
 
 def test_meeting_in_top_aisle_inner_robot_takes_t2_pocket():
     t = chooser()
-    inner, outer = (2.0, AISLE, math.pi), (1.0, AISLE, 0.0)
-    a_yields, spot, lane = t.choose(outer, inner, (1.5, AISLE))
+    inner, outer = (1.4, HI, math.pi), (0.6, HI, 0.0)
+    a_yields, spot, lane = t.choose(outer, inner, (1.0, HI))
     assert (a_yields, spot, lane) == (False, 'yield_T2', 'aisle_hi')
 
 
 def test_meeting_in_east_passage_uses_nearer_pocket():
     t = chooser()
-    going_up, going_down = (2.081, 0.75, math.pi / 2), (2.081, 1.15, -math.pi / 2)
-    assert t.choose(going_up, going_down, (2.081, 0.95)) == (False, 'yield_T2', 'passage')
+    going_up, going_down = (CX, LO + 0.13, math.pi / 2), (CX, HI - 0.03, -math.pi / 2)
+    assert t.choose(going_up, going_down, (CX, (LO + HI) / 2)) == (False, 'yield_T2', 'passage')
 
 
 def test_meeting_on_open_west_side_further_robot_waits():
     t = chooser()
     # scenario 2: one comes west along the top aisle, the other crosses its mouth to waiting_2
-    in_aisle, crossing = (1.6, AISLE, math.pi), (0.55, 1.0, math.pi / 2)
-    a_yields, spot, lane = t.choose(in_aisle, crossing, (0.5, 1.2))
+    in_aisle, crossing = (1.2, HI, math.pi), (0.4, HI - 0.15, math.pi / 2)
+    a_yields, spot, lane = t.choose(in_aisle, crossing, (0.35, HI + 0.02))
     assert (a_yields, spot, lane) == (True, None, None)
 
 
@@ -110,8 +117,8 @@ def test_this_run_robot1_at_corner_robot2_entering_top_aisle_from_west():
     # 서빙 1 at the top-right corner heading west, 서빙 2 coming from waiting_2 into the top aisle:
     # their closest points are at the aisle mouth (open), but they meet inside the aisle -> 서빙 1 to yield_T2
     t = chooser()
-    a = FakeNode((2.02, 1.21, math.pi), (0.6, AISLE))
-    b = FakeNode((0.45, 1.3, 0.0), (1.79, AISLE))
+    a = FakeNode((CX - 0.06, HI - 0.02, math.pi), (WEST, HI))
+    b = FakeNode((W2[0] + 0.12, W2[1] - 0.03, 0.0), (T2[0] + 0.04, HI))
     hit = t.conflict(a, b)
     assert hit and hit['lane'] == 'aisle_hi'
     a_yields, spot, lane = t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])
@@ -120,8 +127,8 @@ def test_this_run_robot1_at_corner_robot2_entering_top_aisle_from_west():
 
 def test_crossing_at_aisle_mouth_is_open_side():
     t = chooser()
-    a = FakeNode((1.6, AISLE, math.pi), (0.594, AISLE))          # west along the top aisle
-    b = FakeNode((0.594, 0.555, math.pi), (0.264, 1.35))          # loop exit -> waiting_2
+    a = FakeNode((1.2, HI, math.pi), (WEST, HI))                 # west along the top aisle
+    b = FakeNode((WEST, LO, math.pi), W2)                        # loop exit -> waiting_2
     hit = t.conflict(a, b)
     assert hit is None or hit['lane'] is None
 
@@ -130,10 +137,10 @@ def test_robot_turning_at_corner_with_next_stop_west_meets_robot_in_aisle():
     # this run: 서빙 1 turning at the top-right corner, its Nav2 plan nearly done, the tour continues west
     # along the top aisle; 서빙 2 just served T2 and heads east -> passage meeting, 서빙 1 takes yield_T2
     t = chooser()
-    a = FakeNode((2.16, 1.2, -2.1), (2.081, AISLE))               # plan: last few cm to the corner
-    a.route_rest = FakeNode((2.081, AISLE, math.pi), (0.594, AISLE)).plan
+    a = FakeNode((CX + 0.08, HI + 0.12, -2.1), (CX, HI))          # plan: last few cm to the corner
+    a.route_rest = FakeNode((CX, HI, math.pi), (WEST, HI)).plan
     a.plan = a.plan + a.route_rest
-    b = FakeNode((1.79, 1.343, 0.0), (2.081, 1.343))
+    b = FakeNode((T2[0], T2[1], 0.0), (CX, T2[1]))
     hit = t.conflict(a, b)
     assert hit and hit['lane'] == 'aisle_hi'
     assert t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])[:2] == (True, 'yield_T2')

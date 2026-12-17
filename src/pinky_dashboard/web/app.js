@@ -248,6 +248,14 @@ function drawMap(s) {
   ctx.imageSmoothingEnabled = false;
   const res = MAP.resolution;
   ctx.drawImage(mapImg, v.X(MAP.origin[0]), v.Y(MAP.origin[1] + MAP.height * res), MAP.width * res * v.k, MAP.height * res * v.k);
+  // furniture at its real size (the 1 cm grid underneath merges gaps under a cell, e.g. 15 mm chair ~ table)
+  const FURN = { table: ['#c9d2df', '#0d1118'], seat: ['#9aa6b8', '#0d1118'], back: ['#6f7b8d', '#0d1118'] };
+  (MAP.furniture || []).forEach((f) => {
+    const [x0, y0, x1, y1] = f.rect, [fill, line] = FURN[f.kind] || FURN.seat;
+    ctx.fillStyle = fill; ctx.strokeStyle = line; ctx.lineWidth = 1;
+    ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+  });
   // zones and tables
   MAP.zones.forEach((z) => {
     const [x0, y0, x1, y1] = z.rect;

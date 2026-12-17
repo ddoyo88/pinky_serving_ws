@@ -95,6 +95,13 @@ def write_poses(lay, path):
         text += ('# yield: pockets where one robot gives way (pinky_dashboard traffic). Drive in from `entry` (the loop corner),\n'
                  '#   back out `back` m to it; margin = costmap clearance left on each side (corner turning circle / wall)\n')
         data['yield'] = lay.yield_spots
+    furn = [{'name': b.name, 'kind': 'table' if b.name.endswith('_table') else 'back' if b.name.endswith('_back') else 'seat',
+             'rect': [round(b.center[0] - b.size[0] / 2, 4), round(b.center[1] - b.size[1] / 2, 4),
+                      round(b.center[0] + b.size[0] / 2, 4), round(b.center[1] + b.size[1] / 2, 4)]}
+            for b in lay.boxes if b.collide and b.name.endswith(('_table', '_seat', '_back'))]
+    if furn:
+        text += '# furniture: exact table / chair seat / backrest outlines [x0, y0, x1, y1] (dashboard map draws them over the 1 cm grid)\n'
+        data['furniture'] = furn
     if lay.lanes:
         text += '# lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass\n'
         data['lanes'] = lay.lanes
