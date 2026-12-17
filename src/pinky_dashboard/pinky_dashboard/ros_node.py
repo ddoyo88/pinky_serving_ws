@@ -46,6 +46,8 @@ ODOM_RESET_S = 2.0          # odom gap longer than this: the robot/sim restarted
 
 SETTLE_S = 1.0
 ODOM_STALE_S = 0.5
+TELEOP_DEADMAN_S = 0.4   # manual drive: stop when the page has not repeated the command for this long
+TELEOP_MAX = (0.15, 1.2) # m/s, rad/s
 CONTROL_HZ = 30.0
 
 
@@ -124,6 +126,7 @@ class RobotNode(Node):
         self.params_source = 'saved file' if od else 'pinky_params.yaml default'
         self.trials = []
         self.trial = None           # active trial dict
+        self.teleop_cmd = None      # (linear, angular, monotonic time) while a 수동 조종 button is held
         self.plan = None
         self.next_trial_id = 1
 
@@ -533,8 +536,38 @@ class RobotNode(Node):
         msg.linear.x, msg.angular.z = float(linear), float(angular)
         self.cmd_pub.publish(msg)
 
+    def teleop(self, linear, angular):
+        """수동 조종: the page repeats this while a button is held; control_tick publishes it and stops
+        the robot TELEOP_DEADMAN_S after the last repeat (page closed, network lost, button released)."""
+        lin = max(-TELEOP_MAX[0], min(TELEOP_MAX[0], float(linear)))
+        ang = max(-TELEOP_MAX[1], min(TELEOP_MAX[1], float(angular)))
+        with self.lock:
+            if self.trial and self.trial['state'] in ('running', 'settling'):
+                raise RuntimeError(f'{self.robot["name"]}: 캘리브레이션 시험 중입니다')
+            if lin == 0.0 and ang == 0.0:
+                if self.teleop_cmd:
+                    self.teleop_cmd = None
+                    self.publish_cmd(0.0, 0.0)
+                return [0.0, 0.0]
+            if not self.teleop_cmd:
+                self.note(f'수동 조종 시작 ({lin:+.2f} m/s, {ang:+.2f} rad/s)')
+            self.teleop_cmd = (lin, ang, time.monotonic())
+            self.publish_cmd(lin, ang)
+            return [lin, ang]
+
+    def teleop_tick(self):
+        c = self.teleop_cmd
+        if not c:
+            return
+        if time.monotonic() - c[2] > TELEOP_DEADMAN_S:
+            self.teleop_cmd = None
+            self.publish_cmd(0.0, 0.0)
+            return
+        self.publish_cmd(c[0], c[1])
+
     def estop(self):
         with self.lock:
+            self.teleop_cmd = None
             if self.trial and self.trial['state'] in ('running', 'settling'):
                 self.finish_trial('aborted', '비상 정지')
         for _ in range(3):
@@ -574,6 +607,7 @@ class RobotNode(Node):
         with self.lock:
             t = self.trial
             if not t or t['state'] not in ('running', 'settling'):
+                self.teleop_tick()
                 return
             now = time.monotonic()
             if (self.rate('odom').age() or 99) > ODOM_STALE_S:

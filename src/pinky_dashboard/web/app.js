@@ -44,6 +44,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 // ------------------------------------------------------------------ navigation
 const TITLES = { overview: '개요', launch: '실행', monitor: '관제', command: '명령', calib: '캘리브레이션' };
 function show(page, tab) {
+  if (page !== 'command') teleopEnd();          // never keep driving a robot from a hidden page
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === page));
   document.querySelectorAll('.page').forEach((p) => { p.hidden = p.id !== 'page-' + page; });
   $('page-title').textContent = TITLES[page] || page;
@@ -139,6 +140,7 @@ function render(s) {
   if (currentPage() === 'overview') renderOverview(s);
   if (currentPage() === 'launch') renderLaunch(s);
   if (currentPage() === 'monitor') renderMonitor(s);
+  if (currentPage() === 'command') renderCommand(s);
   if (currentPage() === 'calib') {
     const tab = currentTab();
     if (tab === 'odom') renderOdom(R);
@@ -446,6 +448,144 @@ function renderMonitor(s) {
     q('nocam').hidden = r.topics.camera.age !== null && r.topics.camera.age < 1.5;
   });
 }
+
+// ------------------------------------------------------------------ 명령 (command)
+const cmdSel = {};               // robot -> tables in the order they were picked
+const cmdEnd = {};               // robot -> 'waiting' | 'pickup' (where the tour ends)
+const cmdSpeed = {};             // robot -> 'slow' | 'normal'
+const SPEEDS = { slow: [0.06, 0.5], normal: [0.12, 1.0] };     // m/s, rad/s (server caps 0.15 / 1.2)
+let cmdSig = '';
+function tableNames() { return MAP ? MAP.tables.map((t) => t.name).sort() : ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']; }
+function waitLabel(r) { return (r.waiting || '').replace(/^waiting_(\d+)$/, '대기 $1'); }
+function cmdStops(r) {
+  const end = cmdEnd[r.id] === 'pickup' ? 'pickup' : r.waiting;
+  return (cmdSel[r.id] || []).map((t) => 'serve_' + t).concat([end]);
+}
+function renderCommand(s) {
+  const sig = JSON.stringify([s.robots.map((r) => r.id), !!MAP]);
+  if (sig !== cmdSig) {
+    cmdSig = sig;
+    $('cmd-robots').innerHTML = s.robots.map((r) => `<div class="card robot-card cmd-card" style="--c:${r.color}" id="cmd-${r.id}">
+      <h2><span class="dot" data-c="dot"></span>${esc(r.name)} <span class="tag">ROS_DOMAIN_ID ${r.domain_id}</span>
+        <button class="ghost tiny" data-cestop="${r.id}" style="margin-left:auto">이 로봇 정지</button></h2>
+      <div class="nav" data-c="nav"></div>
+      <h4>서빙 지시</h4>
+      <div class="tables">${tableNames().map((t) => `<button data-ctable="${r.id}|${t}">${t}<span class="ord"></span></button>`).join('')}</div>
+      <div class="order" data-c="order"></div>
+      <div class="row">
+        <label class="muted small">끝나면 <select data-cend="${r.id}"><option value="waiting">${esc(waitLabel(r))}</option><option value="pickup">픽업존</option></select></label>
+        <button class="ghost" data-cclear="${r.id}">선택 지우기</button>
+        <button class="primary" data-cserve="${r.id}">서빙 시작</button>
+        <button data-ctourstop="${r.id}">투어 정지</button></div>
+      <div class="tour" data-c="tour"></div>
+      <h4>이동</h4>
+      <div class="row"><button class="primary" data-go="${r.id}|pickup">픽업존으로</button>
+        <button data-go="${r.id}|waiting">${esc(waitLabel(r))}(으)로</button>
+        <button class="ghost" data-navcancel="${r.id}">목표 취소</button></div>
+      <h4>수동 조종 <span class="muted small">누르고 있는 동안만</span></h4>
+      <div class="teleop">
+        <div class="pad">
+          <span></span><button data-tp="${r.id}|1|0" title="앞으로">▲</button><span></span>
+          <button data-tp="${r.id}|0|1" title="왼쪽으로 회전">⟲</button><button class="stopkey" data-tpstop="${r.id}">정지</button><button data-tp="${r.id}|0|-1" title="오른쪽으로 회전">⟳</button>
+          <span></span><button data-tp="${r.id}|-1|0" title="뒤로">▼</button><span></span></div>
+        <div class="tv"><label>속도 <select data-cspeed="${r.id}"><option value="slow">느리게 0.06 m/s · 0.5 rad/s</option><option value="normal">보통 0.12 m/s · 1.0 rad/s</option></select></label>
+          <span data-c="cmdvel"></span><span class="muted">트레이가 뒤에 있어 후진 때 뒤가 안 보임 — 천천히</span></div></div></div>`).join('');
+    s.robots.forEach((r) => {
+      const c = $('cmd-' + r.id);
+      c.querySelector('[data-cend]').value = cmdEnd[r.id] || 'waiting';
+      c.querySelector('[data-cspeed]').value = cmdSpeed[r.id] || 'slow';
+    });
+  }
+  s.robots.forEach((r) => {
+    const card = $('cmd-' + r.id); if (!card) return;
+    const q = (k) => card.querySelector(`[data-c="${k}"]`);
+    const n = r.monitor.nav;
+    q('dot').className = 'dot ' + robotStatus(r)[0];
+    const tgt = n.target_label && ['navigating', 'canceling', 'succeeded'].includes(n.state) ? ` → ${esc(n.target_label)}` : '';
+    q('nav').innerHTML = `<span class="navst ${r.alive ? n.state : 'aborted'}">${r.alive ? (NAV_LABEL[n.state] || n.state) + tgt : '연결 안 됨'}</span>
+      ${n.state === 'navigating' ? `<span class="muted small">남은 ${fmt(n.distance, 2)} m · ${fmt(n.eta, 0)} s</span>` : ''}
+      ${r.traffic ? '<span class="traffic-note small">교통 정리 중</span>' : ''}`;
+    const sel = cmdSel[r.id] || [];
+    card.querySelectorAll('[data-ctable]').forEach((b) => {
+      const i = sel.indexOf(b.dataset.ctable.split('|')[1]);
+      b.classList.toggle('on', i >= 0);
+      b.querySelector('.ord').textContent = i >= 0 ? i + 1 : '';
+    });
+    const names = { pickup: '픽업존', [r.waiting]: waitLabel(r) };
+    q('order').textContent = sel.length ? cmdStops(r).map((x) => names[x] || x.replace('serve_', '')).join(' → ') : '테이블을 누른 순서대로 들릅니다';
+    const tour = r.procs.serve_tour;
+    const running = tour && (tour.state === 'running' || tour.state === 'stopping');
+    card.querySelector('[data-cserve]').disabled = running || !sel.length;
+    card.querySelector('[data-ctourstop]').disabled = !running;
+    q('tour').textContent = tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}${tour.last ? ' · ' + tour.last : ''}` : '서빙 투어 없음';
+    q('cmdvel').textContent = `명령 ${fmt(r.monitor.cmd[0], 2)} m/s · ${fmt(r.monitor.cmd[1], 2)} rad/s`;
+  });
+}
+$('cmd-robots').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.cend) cmdEnd[t.dataset.cend] = t.value;
+  if (t.dataset.cspeed) cmdSpeed[t.dataset.cspeed] = t.value;
+  if (S) renderCommand(S);
+});
+$('cmd-robots').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.ctable) {
+    const [rid, t] = d.ctable.split('|');
+    const sel = cmdSel[rid] = cmdSel[rid] || [];
+    const i = sel.indexOf(t);
+    if (i >= 0) sel.splice(i, 1); else sel.push(t);
+  }
+  if (d.cclear) cmdSel[d.cclear] = [];
+  if (d.cserve) {
+    const r = S.robots.find((x) => x.id === d.cserve);
+    const stops = cmdStops(r);
+    act(b, () => api('/api/proc/start', { robot: r.id, item: 'serve_tour', options: { stops: stops.join(' ') } }),
+      `${r.name} 서빙 시작: ${(cmdSel[r.id] || []).join(' → ')}`).then((res) => { if (res) cmdSel[r.id] = []; });
+  }
+  if (d.ctourstop) act(b, () => api('/api/proc/stop', { robot: d.ctourstop, item: 'serve_tour' }), `${robotName(d.ctourstop)} 서빙 투어 정지`);
+  if (d.go) {
+    const [rid, target] = d.go.split('|');
+    act(b, () => api('/api/nav/goto', { robot: rid, target }), `${robotName(rid)} → ${target === 'pickup' ? '픽업존' : '대기존'}`);
+  }
+  if (d.navcancel) act(b, () => api('/api/nav/cancel', { robot: d.navcancel }), `${robotName(d.navcancel)} 이동 취소`);
+  if (d.cestop) act(b, () => api('/api/estop', { robot: d.cestop }), `${robotName(d.cestop)} 정지`);
+  if (d.tpstop) { teleopEnd(); api('/api/teleop', { robot: d.tpstop, linear: 0, angular: 0 }).catch(() => {}); }
+  if (S) renderCommand(S);
+});
+// 수동 조종: repeat the command while the button is held (the server stops the robot 0.4 s after the last one)
+let tpHeld = null;               // { btn, rid, timer }
+function teleopSend(rid, lin, ang) {
+  return api('/api/teleop', { robot: rid, linear: lin, angular: ang });
+}
+function teleopStart(btn) {
+  teleopEnd();
+  const [rid, l, a] = btn.dataset.tp.split('|');
+  const [vl, va] = SPEEDS[cmdSpeed[rid] || 'slow'];
+  const lin = Number(l) * vl, ang = Number(a) * va;
+  btn.classList.add('held');
+  const held = tpHeld = { btn, rid, timer: null };
+  const tick = () => teleopSend(rid, lin, ang).catch((err) => { if (tpHeld === held) { toast(err.message, true); teleopEnd(); } });
+  tick();
+  held.timer = setInterval(tick, 150);
+}
+function teleopEnd() {
+  if (!tpHeld) return;
+  const { btn, rid, timer } = tpHeld;
+  tpHeld = null;
+  clearInterval(timer);
+  btn.classList.remove('held');
+  teleopSend(rid, 0, 0).catch(() => {});
+}
+$('cmd-robots').addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button[data-tp]'); if (!b || b.disabled) return;
+  e.preventDefault();
+  b.setPointerCapture(e.pointerId);
+  teleopStart(b);
+});
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => $('cmd-robots').addEventListener(ev, teleopEnd));
+window.addEventListener('blur', teleopEnd);
+document.addEventListener('visibilitychange', () => { if (document.hidden) teleopEnd(); });
 
 // ------------------------------------------------------------------ 실행 (launch)
 const lnOpts = {};               // robot -> item -> option values (kept across re-renders)

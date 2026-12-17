@@ -149,6 +149,21 @@ class Fleet:
         pose = poses[place]
         return node.go_to(place, (pose['x'], pose['y'], pose['yaw']), label)
 
+    def teleop(self, robot_id, linear, angular):
+        """수동 조종 (held button). Refused while Nav2 or a serving tour drives the robot; stop always goes."""
+        node = self.get(robot_id)
+        name = node.robot['name']
+        if float(linear) or float(angular):
+            if not node.topic_alive('odom'):
+                raise RuntimeError(f'{name}: 연결되어 있지 않습니다')
+            if self.procs.running(robot_id, 'serve_tour'):
+                raise RuntimeError(f'{name}: 서빙 투어 중입니다 — 먼저 투어를 정지하세요')
+            if node.nav.get('state') in ('navigating', 'canceling'):
+                raise RuntimeError(f'{name}: Nav2로 이동 중입니다 — 먼저 목표를 취소하세요')
+            if self.traffic.busy(node):
+                raise RuntimeError(f'{name}: 교통 정리(양보) 중입니다')
+        return node.teleop(linear, angular)
+
     def estop(self, robot_id=None):
         for rid in ([robot_id] if robot_id else self.order):
             self.get(rid).estop()
@@ -361,6 +376,7 @@ ROUTES = {
     '/api/imu/save': lambda n, b: n.save_imu(),
     '/api/nav/goto': lambda n, b: FLEET.command(n.robot['id'], b['target']),
     '/api/nav/cancel': lambda n, b: n.cancel_goal(),
+    '/api/teleop': lambda n, b: FLEET.teleop(n.robot['id'], b.get('linear', 0.0), b.get('angular', 0.0)),
     '/api/proc/start': lambda n, b: FLEET.procs.start(n.robot['id'], b['item'], b.get('options')),
     '/api/proc/stop': lambda n, b: FLEET.procs.stop(n.robot['id'], b['item']),
 }
