@@ -978,6 +978,9 @@ class RobotNode(Node):
                                 'yaw': abs(odo.wrap(mp[2] - self.gt[2]))}
         if full:
             out['plan'] = self.nav_plan
+            # serve_tour: the rest of the tour from here (FollowPath legs too, which Nav2 does not report)
+            out['route'] = self.remaining_plan(mp, route=True) if self.route else []
+            out['route_pocket'] = self.route_pocket
             out['trail'] = list(self.trail)
             out['scan_pts'] = self.scan_points(mp)
         return out

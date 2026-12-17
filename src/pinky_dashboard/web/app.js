@@ -193,7 +193,7 @@ function renderOverview(s) {
 }
 // ------------------------------------------------------------------ 관제 (monitor)
 let MAP = null, mapImg = null;
-const layers = { scan: true, plan: true, trail: true, gt: true, poses: false };
+const layers = { scan: true, plan: true, trail: true, gt: true, poses: false, exits: true };
 const NAV_LABEL = { idle: '대기', navigating: '이동 중', succeeded: '도착', aborted: '실패', canceled: '취소됨', canceling: '취소 중' };
 const SRC_LABEL = { amcl: 'AMCL', ground_truth: '시뮬 실제 위치', odom: 'odom (시작 위치 기준)' };
 const NEAR_WARN = 0.6, NEAR_BAD = 0.45;      // m between robot centres (turning diameter with tray ≈ 0.43)
@@ -274,11 +274,29 @@ function drawMap(s) {
     const wn = /^waiting_(\d+)$/.exec(z.name);
     ctx.fillText(z.name === 'pickup' ? '픽업 (1대씩)' : wn ? '대기 ' + wn[1] : z.name, v.X(x0) + 4, v.Y(y1) + 13);
   });
-  // give-way pockets (교통 정리): grey dashed, filled in the colour of the robot using one
+  // U-turn exits (serve_tour): inner lane = usual way out, outer lane (dashed) = round the give-way pocket
+  if (layers.exits) {
+    const line = (pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke(); };
+    ctx.lineWidth = 1;
+    Object.values(MAP.exits || {}).forEach((e) => {
+      ctx.strokeStyle = '#8592a655'; ctx.setLineDash([]); if (e.inner) line(e.inner);
+      ctx.strokeStyle = '#8592a644'; ctx.setLineDash([4, 4]);
+      if (e.outer_a) line(e.outer_a); if (e.outer_b) line(e.outer_b);
+    });
+    ctx.setLineDash([]);
+  }
+  // give-way pockets (교통 정리): one place, entered from either aisle (yield_mid / yield_mid_hi);
+  // grey dashed, filled in the colour of the robot using or heading for it
   const ep = s.fleet.traffic && s.fleet.traffic.episode;
+  const pockets = {};
   Object.entries(MAP.yield || {}).forEach(([n, y]) => {
-    const [x0, y0, x1, y1] = y.rect;
-    const user = ep && ep.spot === n ? s.robots.find((r) => r.id === ep.yield) : null;
+    const g = pockets[y.table] || (pockets[y.table] = { names: [], rect: y.rect.slice() });
+    g.names.push(n);
+    g.rect = [Math.min(g.rect[0], y.rect[0]), Math.min(g.rect[1], y.rect[1]), Math.max(g.rect[2], y.rect[2]), Math.max(g.rect[3], y.rect[3])];
+  });
+  Object.entries(pockets).forEach(([label, g]) => {
+    const [x0, y0, x1, y1] = g.rect;
+    const user = ep && g.names.includes(ep.spot) ? s.robots.find((r) => r.id === ep.yield) : null;
     const col = user ? user.color : '#8592a6';
     ctx.fillStyle = col + (user ? '40' : '1a'); ctx.strokeStyle = col + 'cc'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
@@ -286,7 +304,7 @@ function drawMap(s) {
     ctx.setLineDash([]);
     ctx.save(); ctx.fillStyle = col; ctx.font = '600 10px system-ui';
     ctx.translate(v.X(x1) + 3, v.Y((y0 + y1) / 2)); ctx.rotate(Math.PI / 2); ctx.textAlign = 'center';
-    ctx.fillText('양보 (' + y.table + ')', 0, 0); ctx.restore();
+    ctx.fillText(user ? '양보 중 · ' + user.name : '양보 (' + label + ')', 0, 0); ctx.restore();
   });
   ctx.font = '700 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   MAP.tables.forEach((t) => { ctx.fillStyle = '#0d1118'; ctx.fillText(t.name, v.X(t.x), v.Y(t.y)); });
@@ -324,9 +342,11 @@ function drawRobotLayers(ctx, v, r, pass) {
       m.scan_pts.forEach(([x, y]) => ctx.fillRect(v.X(x) - 1, v.Y(y) - 1, 2, 2));
     }
     const active = m.nav.state === 'navigating';
-    if (layers.plan && m.plan && m.plan.length > 1 && active) {
+    // serving tour: the rest of the tour (U-turn legs included); otherwise the Nav2 plan
+    const path = m.route && m.route.length > 1 ? m.route : active && m.plan && m.plan.length > 1 ? m.plan : null;
+    if (layers.plan && path) {
       ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); ctx.beginPath();
-      m.plan.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke();
+      path.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke();
       ctx.setLineDash([]);
     }
     const g = m.nav.goal;
