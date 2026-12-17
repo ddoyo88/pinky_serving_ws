@@ -27,6 +27,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.signals import SignalHandlerOptions
 
 from . import cafe_map
+from .orders import Orders
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
@@ -62,6 +63,7 @@ class Fleet:
         self.map, self.map_stamp = None, None
         self.refresh_map()
         self.traffic = Traffic(self)
+        self.orders = Orders(self)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -105,6 +107,7 @@ class Fleet:
             robots.append(snap)
         fleet = self.fleet_state(robots)
         fleet['traffic'] = self.traffic.state()
+        fleet['orders'] = self.orders.state()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -179,6 +182,18 @@ class Fleet:
             raise RuntimeError(f'{name}: 교통 정리(양보) 중입니다 — 끝나면 다시 보내세요')
         pose = poses[place]
         return node.go_to(place, (pose['x'], pose['y'], pose['yaw']), label)
+
+    def order_action(self, b):
+        a = b.get('action')
+        if a == 'add':
+            return self.orders.add(str(b.get('table', '')))
+        if a == 'cancel':
+            return self.orders.cancel(b.get('id'))
+        if a == 'auto':
+            return self.orders.set_auto(b.get('on'))
+        if a == 'clear':
+            return self.orders.clear_done()
+        raise ValueError(f'주문 동작 {a!r} 없음 (add / cancel / auto / clear)')
 
     def teleop(self, robot_id, linear, angular):
         """수동 조종 (held button). Refused while Nav2 or a serving tour drives the robot; stop always goes."""
@@ -363,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
             if url.path == '/api/proc/stop_all':
                 return self.send(200, {'ok': True, 'result': FLEET.procs.stop_all(b.get('robot'))})
+            if url.path == '/api/orders':     # {action: add|cancel|auto|clear, table / id / on}
+                return self.send(200, {'ok': True, 'result': FLEET.order_action(b)})
             if url.path == '/api/traffic':    # {enabled: bool}
                 return self.send(200, {'ok': True, 'result': FLEET.traffic.set_enabled(b.get('enabled'))})
             route = ROUTES.get(url.path)

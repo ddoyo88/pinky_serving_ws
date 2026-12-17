@@ -75,6 +75,15 @@
     </div>
   </section>
   <section class="page" id="page-command" hidden>
+    <div class="card orders-card" id="orders-card">
+      <h2>주문 <span class="tag" id="ord-count"></span>
+        <label class="small" style="margin-left:auto"><input type="checkbox" id="ord-auto" checked> 자동 배정</label>
+        <button class="ghost tiny" id="ord-clear">끝난 주문 지우기</button></h2>
+      <div class="row ord-add" id="ord-tables"></div>
+      <div class="guide small">테이블을 누르면 주문이 쌓이고, 픽업존에 서 있는 로봇에게 차례로 배정됩니다 — 팔이 트레이에 싣고(3 s) 출발 → 서빙 → U턴 → 나온 쪽 픽업존.
+        픽업 1(아래 통로)은 T3 · T4 · T5, 픽업 2(위 통로)는 T1 · T2. 다른 로봇이 돌아올 자리에 서 있으면 맞은편 주문을 같이 받아 자리를 바꾸거나, 없으면 비켜 줌.</div>
+      <table class="tbl" id="ord-table"></table>
+    </div>
     <div class="grid g2" id="cmd-robots"></div>
     <div class="guide small">서빙 지시: 테이블을 누른 순서대로 들르고 끝나면 통로에서 나온 쪽의 빈 픽업존(팔 아래)으로 후진 주차합니다 (실행 탭의 서빙 투어와 같음, Nav2가 먼저 떠 있어야 함).
       수동 조종: 버튼을 누르고 있는 동안만 움직이고, 떼거나 창을 닫으면 0.4 s 안에 멈춥니다. Nav2 이동 · 서빙 투어 중에는 막힘.</div>

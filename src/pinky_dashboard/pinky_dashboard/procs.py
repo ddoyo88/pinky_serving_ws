@@ -168,6 +168,8 @@ class ProcessManager:
             stops = str(opt['stops']).split()
             if stops:
                 cmd += ['--stops'] + stops
+            if opt.get('load_first'):                 # 주문 배정: the arm loads the tray before it leaves
+                cmd += ['--load-first', str(float(opt['load_first']))]
         else:
             raise KeyError(f'실행 항목 {item!r} 없음')
         return cmd, env

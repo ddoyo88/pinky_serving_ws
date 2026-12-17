@@ -269,6 +269,10 @@ def uturn_exits(out, c, x_inner, aisles, mid):
                     out_pts.append(q)
         return [[round(v, 3) for v in q] for q in out_pts]
 
+    # where the yielder waits on the outer lane: past the east point by wait_a, so that its body + tray
+    # (front ahead, rear behind the wheels) is centred on the middle line, not reaching for the aisle it
+    # came from (at the east point the tray reached the aisle line)
+    wait_a = math.asin(min(1.0, (rear - front) / 2 / R))
     for name in out.tables:
         sx, sy, _ = out.poses[f'serve_{name}']
         down = sy > mid                               # top aisle: turn down (clockwise), leave by the bottom
@@ -289,18 +293,23 @@ def uturn_exits(out, c, x_inner, aisles, mid):
                 e['inner'] = path
             else:
                 e['back_outer'] = round(b, 3)
-                half = arc(x0, mid, a0, 0.0, cw=down)
-                e['outer_a'] = join(line(s0, (x0, y_in)), half)
-                e['outer_b'] = join(arc(x0, mid, 0.0, a1, cw=down), tail)
+                stop = -wait_a if down else wait_a          # the pocket: a little past the lane's east point
+                e['outer_a'] = join(line(s0, (x0, y_in)), arc(x0, mid, a0, stop, cw=down))
+                e['outer_b'] = join(arc(x0, mid, stop, a1, cw=down), tail)
         out.exits[f'serve_{name}'] = e
-    # the pocket = middle of the outer lane, facing down (entered from the top aisle) or up (from the bottom)
+    # the pocket on the outer lane, facing about down (entered from the top aisle) or up (from the bottom)
     pxo = lanes['outer'] + R
-    for name, yaw, aisle in (('yield_mid_hi', -math.pi / 2, 'hi'), ('yield_mid', math.pi / 2, 'lo')):
-        out.poses[name] = (pxo, mid, yaw)
-        y0, y1 = (mid - front, mid + rear) if yaw < 0 else (mid - rear, mid + front)
+    for name, a, aisle in (('yield_mid_hi', -wait_a, 'hi'), ('yield_mid', wait_a, 'lo')):
+        x, y = lanes['outer'] + R * math.cos(a), mid + R * math.sin(a)
+        yaw = a - math.pi / 2 if a < 0 else a + math.pi / 2
+        out.poses[name] = (round(x, 3), round(y, 3), round(yaw, 3))
+        c, sn = math.cos(yaw), math.sin(yaw)
+        xs = [x + c * fx - sn * fy for fx, fy in fp]
+        ys = [y + sn * fx + c * fy for fx, fy in fp]
         out.yield_spots[name] = {'table': out.yield_spots[name]['table'],
                                  'entry': [round(lanes['outer'] - lead, 3), round(aisles[aisle], 3)],
-                                 'back': 0.0, 'margin': 0.0, 'rect': [round(v, 3) for v in (pxo - hw, y0, pxo + hw, y1)]}
+                                 'back': 0.0, 'margin': 0.0,
+                                 'rect': [round(v, 3) for v in (min(xs), min(ys), max(xs), max(ys))]}
     out.routes = {}
     for b in out.boxes:                                   # floor mark: where a robot waits in the pocket
         if b.name == 'zone_yield_mid':

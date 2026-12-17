@@ -71,6 +71,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stops', nargs='+', default=None, help='default: every table, back to a pickup zone after each')
     ap.add_argument('--load', type=float, default=3.0, help='seconds parked in a pickup zone while the arm loads the tray')
+    ap.add_argument('--load-first', type=float, default=0.0, help='seconds before the first stop (the arm loads the tray)')
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
     ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
@@ -361,11 +362,21 @@ def main():
         legs.append((name, 'goal', name))
         if name in exits:
             legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
+    if a.load_first > 0:
+        print(f'  loading ({a.load_first:.0f}s, arm)', flush=True)    # the arm puts the drink on the tray
+        time.sleep(a.load_first)
     for k, (label, kind, what) in enumerate(legs):
         clock = Clock()
         if kind == 'goal' and what.startswith('pickup'):
             if what == 'pickup':
                 what = pick_pickup()
+            else:                                         # a named zone, e.g. moving pickup_2 -> pickup_1
+                r = leave_pickup(clock, poses[what])
+                if r != 'ok':
+                    rows.append((what, 'FAILED', time.monotonic() - clock.t0, float('nan'), float('nan'), clock.held))
+                    ok_all = False
+                    print(f'{what:10s} FAILED (leaving the pickup zone)', flush=True)
+                    continue
             p = poses[what]
             label = what
             print(f'  parking in {what} (free: {free_wait["v"]})', flush=True)

@@ -487,7 +487,44 @@ function tableNames() { return MAP ? MAP.tables.map((t) => t.name).sort() : ['T1
 function cmdStops(r) {      // the tour ends in the free pickup zone on the side it comes out on
   return (cmdSel[r.id] || []).map((t) => 'serve_' + t).concat(['pickup']);
 }
+// ------------------------------------------------------------------ 주문 (orders)
+const ORD_STATE = { queued: ['대기 중', 'warn'], serving: ['서빙 중', 'ok'], done: ['완료', ''], failed: ['실패', 'bad'], canceled: ['취소', ''] };
+let ordSig = '';
+function renderOrders(s) {
+  const o = s.fleet.orders; if (!o) return;
+  const tables = Object.keys(o.sides).sort();
+  const sig = tables.join(',');
+  if (sig !== ordSig) {
+    ordSig = sig;
+    $('ord-tables').innerHTML = tables.map((t) => `<button class="primary" data-oadd="${t}">${t}
+      <span class="muted small">${o.sides[t].side.replace('pickup_', '픽업 ')}</span></button>`).join('');
+  }
+  if (document.activeElement !== $('ord-auto')) $('ord-auto').checked = o.auto;
+  const name = (rid) => { const r = s.robots.find((x) => x.id === rid); return r ? `<span style="color:${r.color}">${esc(r.name)}</span>` : '—'; };
+  const t = (v) => (v ? new Date(v * 1000).toLocaleTimeString() : '');
+  const rows = o.orders.slice().reverse();
+  const open = o.orders.filter((x) => x.state === 'queued' || x.state === 'serving').length;
+  $('ord-count').textContent = open ? `진행 ${open}` : '없음';
+  $('ord-table').innerHTML = '<tr><th>#</th><th>테이블</th><th>상태</th><th>로봇</th><th>받은 시각</th><th>걸린 시간</th><th></th></tr>'
+    + (rows.length ? rows.map((x) => {
+      const [lbl, cls] = ORD_STATE[x.state] || [x.state, ''];
+      const dur = x.started ? ((x.ended || Date.now() / 1000) - x.started) : null;
+      return `<tr><td>${x.id}</td><td><b>${x.table}</b></td><td><span class="tag ${cls}">${lbl}</span>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</td>
+        <td>${name(x.robot)}</td><td>${t(x.created)}</td><td>${dur !== null ? fmt(dur, 0) + ' s' : ''}</td>
+        <td>${x.state === 'queued' ? `<button class="ghost tiny" data-ocancel="${x.id}">취소</button>` : ''}</td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="muted">주문 없음</td></tr>');
+}
+$('orders-card').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.oadd) act(b, () => api('/api/orders', { action: 'add', table: b.dataset.oadd }), `주문: ${b.dataset.oadd}`);
+  if (b.dataset.ocancel) act(b, () => api('/api/orders', { action: 'cancel', id: b.dataset.ocancel }), `주문 #${b.dataset.ocancel} 취소`);
+  if (b.id === 'ord-clear') act(b, () => api('/api/orders', { action: 'clear' }), '끝난 주문 지움');
+});
+$('ord-auto').addEventListener('change', (e) => act(null, () => api('/api/orders', { action: 'auto', on: e.target.checked }),
+  e.target.checked ? '자동 배정 켬' : '자동 배정 끔'));
+
 function renderCommand(s) {
+  renderOrders(s);
   const sig = JSON.stringify([s.robots.map((r) => r.id), !!MAP]);
   if (sig !== cmdSig) {
     cmdSig = sig;
