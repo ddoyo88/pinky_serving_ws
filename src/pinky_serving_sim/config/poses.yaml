@@ -12,7 +12,7 @@ poses:
     y: 0.849
     yaw: 0.0
   serve_T2:
-    x: 1.49
+    x: 1.55
     y: 0.849
     yaw: 0.0
   serve_T3:
@@ -20,7 +20,7 @@ poses:
     y: 0.351
     yaw: 0.0
   serve_T4:
-    x: 1.49
+    x: 1.55
     y: 0.351
     yaw: 0.0
   serve_T5:
@@ -33,7 +33,7 @@ poses:
     yaw: 1.571
   loop_east_lo:
     x: 1.523
-    y: 0.479
+    y: 0.491
     yaw: 1.571
   loop_east_hi:
     x: 1.523
@@ -61,7 +61,7 @@ poses:
     yaw: 0.0
   loop_corner_lo:
     x: 1.523
-    y: 0.479
+    y: 0.491
     yaw: 3.142
   loop_corner_hi:
     x: 1.523
@@ -155,37 +155,37 @@ furniture:
 - name: T2_table
   kind: table
   rect:
-  - 1.2675
+  - 1.3275
   - 0.9865
-  - 1.4325
+  - 1.4925
   - 1.1335
 - name: T2_chairL_seat
   kind: seat
   rect:
-  - 1.1625
+  - 1.2225
   - 1.02
-  - 1.2525
+  - 1.3125
   - 1.1
 - name: T2_chairL_back
   kind: back
   rect:
-  - 1.1625
+  - 1.2225
   - 1.02
-  - 1.1795
+  - 1.2395
   - 1.1
 - name: T2_chairR_seat
   kind: seat
   rect:
-  - 1.4475
+  - 1.5075
   - 1.02
-  - 1.5375
+  - 1.5975
   - 1.1
 - name: T2_chairR_back
   kind: back
   rect:
-  - 1.5205
+  - 1.5805
   - 1.02
-  - 1.5375
+  - 1.5975
   - 1.1
 - name: T3_table
   kind: table
@@ -225,37 +225,37 @@ furniture:
 - name: T4_table
   kind: table
   rect:
-  - 1.2675
+  - 1.3275
   - 0.0665
-  - 1.4325
+  - 1.4925
   - 0.2135
 - name: T4_chairL_seat
   kind: seat
   rect:
-  - 1.1625
+  - 1.2225
   - 0.1
-  - 1.2525
+  - 1.3125
   - 0.18
 - name: T4_chairL_back
   kind: back
   rect:
-  - 1.1625
+  - 1.2225
   - 0.1
-  - 1.1795
+  - 1.2395
   - 0.18
 - name: T4_chairR_seat
   kind: seat
   rect:
-  - 1.4475
+  - 1.5075
   - 0.1
-  - 1.5375
+  - 1.5975
   - 0.18
 - name: T4_chairR_back
   kind: back
   rect:
-  - 1.5205
+  - 1.5805
   - 0.1
-  - 1.5375
+  - 1.5975
   - 0.18
 - name: T5_table
   kind: table
