@@ -66,6 +66,7 @@ def load(share=None):
             'furniture': pose_file.get('furniture', []),   # exact table / chair outlines (generate)
             'yield': pose_file.get('yield', {}),        # give-way pockets (traffic)
             'lanes': pose_file.get('lanes', {}),        # one-robot sections (traffic)
+            'serves': pose_file.get('serves', {}),      # serving stop -> table (a table may have two)
             'exits': pose_file.get('exits', {}),        # U-turn exits per serving stop (inner / outer lane)
             'footprint': footprint,
             'source': os.fspath(share / 'maps' / 'cafe.yaml'),

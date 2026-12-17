@@ -51,6 +51,9 @@
     <model name="T2_serve_mark"><static>true</static><pose>0.8400 0.3890 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
+    <model name="T2_serve_mark_up"><static>true</static><pose>0.8400 0.8110 0.0010 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
+    </model>
     <model name="T3_table"><static>true</static><pose>0.8400 0.1400 0.1100 0 0 0</pose>
       <link name="link"><collision name="c"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry></collision><visual name="v"><geometry><box><size>0.1650 0.1470 0.2200</size></box></geometry><material><diffuse>0.72 0.55 0.36 1.00</diffuse><ambient>0.72 0.55 0.36 1.00</ambient></material></visual></link>
     </model>

@@ -45,6 +45,12 @@ MEET_AHEAD = 1.0      # m: ...and at most this far (further = not yet: each robo
 CLEAR_AHEAD = 1.0     # m of the passing robot's plan that must be clear too
 POCKET_TIMEOUT = 90.0
 CLEAR_TIMEOUT = 180.0
+AWAY = 0.05           # m: the passer has turned off / moved this much further away from the yielder (and is not
+                      # heading back) = the yielder goes too, following at a distance (no waiting for a clear path:
+                      # the collision monitor keeps the gap)
+AWAY_SAFE = 0.30      # m: ...but only if the two are at least this far apart (footprints ~0.25 m long)
+KIND_LABEL = {'head-on': '정면', 'crossing': '교차', 'standing': '서 있는 로봇'}
+NEAR_POCKET = 0.12    # m: the paused robot goes on once the yielder is this close to the pocket pose
 COOLDOWN = 6.0
 
 
@@ -139,7 +145,37 @@ class Traffic:
         """Driving, or on a tour between two goals (e.g. just served a table, next goal coming)."""
         return node.nav['state'] == 'navigating' or (self.touring(node) and bool(getattr(node, 'route', None)))
 
+    def standing(self, node):
+        """Stopped for now but will drive on: 서빙 운영 waiting at a table for the drink to be taken (or for a
+        pickup zone). It is an obstacle in its aisle, unlike a robot parked in a pickup zone for good."""
+        st = (getattr(node, 'service', None) or {}).get('state')
+        return bool(self.touring(node) and st and st not in ('idle', 'failed') and not self.active(node))
+
+    def blocked_by(self, a, b):
+        """a drives into b, which stands still (at a table): a gives way, b stays."""
+        pa, pb = a.map_pose(), b.map_pose()
+        if not (pa and pb) or not self.active(a) or not self.standing(b):
+            return None
+        gap = math.hypot(pa[0] - pb[0], pa[1] - pb[1])
+        if gap > NEAR:
+            return None
+        A = np.array(self.plan_of(a, pa, AHEAD))
+        if len(A) < 2:
+            return None
+        near = np.linalg.norm(A[1:] - np.array(pb[:2]), axis=1)
+        k = int(near.argmin())
+        if near[k] >= CONFLICT_D or near[k] >= gap - 0.1:
+            return None
+        return {'kind': 'standing', 'at': (float(A[k + 1][0]), float(A[k + 1][1])), 'lane': self.lane_at(pb)}
+
     def conflict(self, a, b):
+        hit = self.blocked_by(a, b)
+        if hit:
+            return hit
+        hit = self.blocked_by(b, a)
+        if hit:
+            hit['b_moves'] = True
+            return hit
         pa, pb = a.map_pose(), b.map_pose()
         if not (pa and pb) or not self.active(a) or not self.active(b):
             return None
@@ -237,9 +273,17 @@ class Traffic:
 
     def begin(self, a, b, hit):
         ea, eb = self.can_pocket(a), self.can_pocket(b)
-        a_yields, spot, lane = self.choose(a.map_pose(), b.map_pose(), hit['at'], hit.get('lane'), ea, eb)
         pa, pb = a.map_pose(), b.map_pose()
-        if (not spot and ea == '' and eb == '' and hit.get('lane')
+        if hit['kind'] == 'standing':      # the moving one gives way: its pocket, or it waits where it is
+            a_yields = not hit.get('b_moves')
+            mover, e = (a, ea) if a_yields else (b, eb)
+            spot = e if e else self.nearest_spot(mover.map_pose())[0] if e is None and hit.get('lane') else None
+            if abs(getattr(mover, 'odom_twist', (0.0, 0.0))[0]) < 0.01:
+                spot = None           # not off yet (about to back out of a table): it just waits where it is
+            lane = hit.get('lane')
+        else:
+            a_yields, spot, lane = self.choose(pa, pb, hit['at'], hit.get('lane'), ea, eb)
+        if (hit['kind'] != 'standing' and not spot and ea == '' and eb == '' and hit.get('lane')
                 and math.hypot(pa[0] - pb[0], pa[1] - pb[1]) > WAIT_GAP):
             return False          # both still on the way to a table: decide at the U-turn, where one can give way
         y, x = (a, b) if a_yields else (b, a)
@@ -253,7 +297,7 @@ class Traffic:
                      '_path': path, '_resume': self.saved_goal(y)}
         self.episode = {'y': y, 'x': x, 'mode': mode, 'spot': spot, 'start': now}
         where = {'aisle_lo': '아래 통로', 'aisle_hi': '위 통로', 'passage': '오른쪽 세로 통로'}.get(lane, '열린 곳')
-        where += f' ({hit["at"][0]:.2f}, {hit["at"][1]:.2f}, {"정면" if hit["kind"] == "head-on" else "교차"})'
+        where += f' ({hit["at"][0]:.2f}, {hit["at"][1]:.2f}, {KIND_LABEL.get(hit["kind"], hit["kind"])})'
         if spot:
             self.event(f'{y.robot["name"]} ↔ {x.robot["name"]} {where}에서 마주침 → {y.robot["name"]}이(가) 양보 자리({table})로 양보',
                        (y, x))
@@ -264,7 +308,7 @@ class Traffic:
         if spot:
             entry = self.spots[spot]['entry']
             px = x.map_pose()
-            if px and math.hypot(px[0] - entry[0], px[1] - entry[1]) < PAUSE_R:
+            if px and hit['kind'] != 'standing' and math.hypot(px[0] - entry[0], px[1] - entry[1]) < PAUSE_R:
                 x.traffic = {'role': 'pause', 'with': y.robot['name'], 'since': now, '_resume': self.saved_goal(x)}
                 self.hold(x, 'wait')
             else:
@@ -321,14 +365,37 @@ class Traffic:
         px = x.map_pose()
         if px is None:
             return True
-        if not self.active(x):
+        if not self.active(x) and not self.standing(x):
             return True               # parked for good (tour over, e.g. in a pickup zone): waiting gains nothing
+        if self.moving_away(y, x):
+            return True
         if np.min(np.linalg.norm(P - np.array(px[:2]), axis=1)) < CLEAR_D:
             return False
         if self.active(x):
             ahead = np.array(self.plan_of(x, px, CLEAR_AHEAD))
             if len(ahead) and np.min(np.linalg.norm(P[:, None, :] - ahead[None, :, :], axis=2)) < CLEAR_D:
                 return False
+        return True
+
+    def moving_away(self, y, x):
+        """The passer has gone by: AWAY further from the yielder than at its closest, and its next 0.5 m of plan
+        does not come back towards it. Then the yielder moves too, instead of waiting for the whole path to clear."""
+        py, px = y.map_pose(), x.map_pose()
+        if py is None or px is None:
+            return False
+        t = y.traffic
+        d = math.hypot(px[0] - py[0], px[1] - py[1])
+        t['_dmin'] = min(t.get('_dmin', d), d)
+        if d < AWAY_SAFE or d < t['_dmin'] + AWAY:
+            return False
+        if getattr(x, 'odom_twist', (0.0, 0.0))[0] < -0.005:
+            return False              # backing out (e.g. from a table before its U-turn): it comes back
+        ahead = self.plan_of(x, px, CLEAR_AHEAD) or []
+        if any(math.hypot(q[0] - py[0], q[1] - py[1]) < d - 0.02 for q in ahead):
+            return False              # its next metre comes back towards the yielder
+        if not t.get('_away_said'):
+            t['_away_said'] = True
+            self.event(f'{x.robot["name"]}이(가) {AWAY * 1000:.0f} mm 넘게 멀어짐 → {y.robot["name"]}도 출발', (y,))
         return True
 
     def advance(self):
@@ -344,6 +411,9 @@ class Traffic:
                 p, me = self.poses[t['spot']], y.map_pose()
                 arrived = bool(me) and math.hypot(me[0] - p['x'], me[1] - p['y']) < 0.08 and abs(getattr(y, 'odom_twist', (0, 0))[0]) < 0.01
                 failed = not self.touring(y)
+            me, p = y.map_pose(), self.poses[t['spot']]
+            if (x.traffic or {}).get('role') == 'pause' and me and math.hypot(me[0] - p['x'], me[1] - p['y']) < NEAR_POCKET:
+                self.release(x)       # nearly in: the paused one goes on while the yielder finishes parking
             if arrived or failed or elapsed > POCKET_TIMEOUT:
                 t['phase'] = 'parked'
                 t['in_pocket'] = arrived

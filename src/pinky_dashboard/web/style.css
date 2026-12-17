@@ -313,3 +313,8 @@ nav a.active { box-shadow: inset 3px 0 0 var(--robot); }
 .orders-card .ord-add button { min-width: 84px; padding: 10px 14px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .orders-card .ord-add button .muted { color: rgba(255,255,255,.75); font-weight: 400; }
 .orders-card .tbl { margin-top: 10px; }
+.svc-robot { border-left: 3px solid var(--c); padding: 8px 10px; background: rgba(127,127,127,.06); border-radius: 6px; }
+.svc-robot .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.svc-sim { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.svc-sim[hidden] { display: none; }
+.svc-sim button.cross { background: transparent; color: var(--c); border: 1px dashed var(--c); }

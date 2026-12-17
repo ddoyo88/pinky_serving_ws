@@ -35,6 +35,7 @@ class Layout:
     boxes: list = field(default_factory=list)
     poses: dict = field(default_factory=dict)    # name -> (x, y, yaw) of base_footprint, m / rad
     tables: dict = field(default_factory=dict)   # name -> (x, y) table centre, m
+    serves: dict = field(default_factory=dict)   # serving stop -> table (serve_T2, serve_T2_up: T2 from either aisle)
     routes: dict = field(default_factory=dict)   # serve pose -> loop poses to leave by the other aisle
     exits: dict = field(default_factory=dict)    # serve pose -> U-turn exit (back-up, inner path, outer path via the pocket)
     loop_margin: float = 0.0                     # corner clearance (wall and chairs), m
@@ -83,11 +84,18 @@ def load(path=LAYOUT):
             b.append(Box(f'{name}_chair{side}_back', (back_x, cy, bh / 2), (bt, sy, bh), BACKREST))
         # serving stop: robot drives along x (yaw 0), tray (behind the body) centred on the table,
         # tray side edge serve_gap from the table face
-        s = 1 if t['serve_side'] == 'up' else -1
-        y = cy + s * (ty / 2 + serve_gap + tray_y / 2)
-        x = cx - tray_off
-        out.poses[f'serve_{name}'] = (x, y, 0.0)
-        b.append(Box(f'{name}_serve_mark', (cx, y, 0.001), (tray_x, tray_y, 0.002), PINK, collide=False, alpha=0.8))
+        # serve_side: one side, or a list (the middle row can be served from either aisle): the first is
+        # serve_<T>, the others serve_<T>_<side>
+        sides = t['serve_side'] if isinstance(t['serve_side'], list) else [t['serve_side']]
+        for i, side in enumerate(sides):
+            s = 1 if side == 'up' else -1
+            y = cy + s * (ty / 2 + serve_gap + tray_y / 2)
+            x = cx - tray_off
+            stop = f'serve_{name}' if i == 0 else f'serve_{name}_{side}'
+            out.poses[stop] = (x, y, 0.0)
+            out.serves[stop] = name
+            b.append(Box(f'{name}_serve_mark' + ('' if i == 0 else f'_{side}'), (cx, y, 0.001),
+                         (tray_x, tray_y, 0.002), PINK, collide=False, alpha=0.8))
 
     z = c['zones']
     for name in z:
@@ -197,8 +205,9 @@ def loop_routes(out, c, table_x, chair_out):
     out.poses['loop_east_hi'] = (x, yhi, -math.pi / 2)       # face down
     out.poses['loop_west_lo'] = (west, aisles['lo'], math.pi)
     out.poses['loop_west_hi'] = (west, aisles['hi'], math.pi)
-    for name, (tx, _) in out.tables.items():
-        sx, sy, _ = out.poses[f'serve_{name}']
+    for stop, name in out.serves.items():
+        tx = out.tables[name][0]
+        sx, sy, _ = out.poses[stop]
         lower = sy < mid
         loop = (['loop_east_lo', 'loop_corner_hi', 'loop_west_hi'] if lower
                 else ['loop_east_hi', 'loop_corner_lo', 'loop_west_lo'])
@@ -206,10 +215,10 @@ def loop_routes(out, c, table_x, chair_out):
         # serving stop (tray 60 mm from the table) swings the tray into the table
         cx = min(tx + table_x / 2 + chair_out + rear + pad, x)
         if cx > sx + 0.05:
-            out.poses[f'clear_{name}'] = (cx, sy, 0.0)
-            loop = [f'clear_{name}'] + loop
+            out.poses[f'clear_{stop[6:]}'] = (cx, sy, 0.0)
+            loop = [f'clear_{stop[6:]}'] + loop
 
-        out.routes[f'serve_{name}'] = loop
+        out.routes[stop] = loop
     # arriving at the other aisle's corner from the passage: face west
     out.poses['loop_corner_lo'] = (x, ylo, math.pi)
     out.poses['loop_corner_hi'] = (x, yhi, math.pi)
@@ -273,8 +282,8 @@ def uturn_exits(out, c, x_inner, aisles, mid):
     # (front ahead, rear behind the wheels) is centred on the middle line, not reaching for the aisle it
     # came from (at the east point the tray reached the aisle line)
     wait_a = math.asin(min(1.0, (rear - front) / 2 / R))
-    for name in out.tables:
-        sx, sy, _ = out.poses[f'serve_{name}']
+    for stop in out.serves:
+        sx, sy, _ = out.poses[stop]
         down = sy > mid                               # top aisle: turn down (clockwise), leave by the bottom
         y_in, y_out = mid + R if down else mid - R, mid - R if down else mid + R
         exit_pose = 'loop_west_lo' if down else 'loop_west_hi'
@@ -293,10 +302,10 @@ def uturn_exits(out, c, x_inner, aisles, mid):
                 e['inner'] = path
             else:
                 e['back_outer'] = round(b, 3)
-                stop = -wait_a if down else wait_a          # the pocket: a little past the lane's east point
-                e['outer_a'] = join(line(s0, (x0, y_in)), arc(x0, mid, a0, stop, cw=down))
-                e['outer_b'] = join(arc(x0, mid, stop, a1, cw=down), tail)
-        out.exits[f'serve_{name}'] = e
+                at = -wait_a if down else wait_a            # the pocket: a little past the lane's east point
+                e['outer_a'] = join(line(s0, (x0, y_in)), arc(x0, mid, a0, at, cw=down))
+                e['outer_b'] = join(arc(x0, mid, at, a1, cw=down), tail)
+        out.exits[stop] = e
     # the pocket on the outer lane, facing about down (entered from the top aisle) or up (from the bottom)
     pxo = lanes['outer'] + R
     for name, a, aisle in (('yield_mid_hi', -wait_a, 'hi'), ('yield_mid', wait_a, 'lo')):

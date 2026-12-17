@@ -27,7 +27,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.signals import SignalHandlerOptions
 
 from . import cafe_map
-from .orders import Orders
+from .service import Service
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
@@ -63,7 +63,7 @@ class Fleet:
         self.map, self.map_stamp = None, None
         self.refresh_map()
         self.traffic = Traffic(self)
-        self.orders = Orders(self)
+        self.service = Service(self)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -107,7 +107,7 @@ class Fleet:
             robots.append(snap)
         fleet = self.fleet_state(robots)
         fleet['traffic'] = self.traffic.state()
-        fleet['orders'] = self.orders.state()
+        fleet['service'] = self.service.state()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -183,17 +183,22 @@ class Fleet:
         pose = poses[place]
         return node.go_to(place, (pose['x'], pose['y'], pose['yaw']), label)
 
-    def order_action(self, b):
-        a = b.get('action')
-        if a == 'add':
-            return self.orders.add(str(b.get('table', '')))
-        if a == 'cancel':
-            return self.orders.cancel(b.get('id'))
-        if a == 'auto':
-            return self.orders.set_auto(b.get('on'))
+    def service_action(self, b):
+        """서빙 운영: start / stop (serve_tour --service), loaded / taken (simulator stand-ins), clear (records)."""
+        a, rid = b.get('action'), b.get('robot')
+        rids = [rid] if rid else list(self.order)
+        if a == 'start':
+            return [self.service.start(r, float(b.get('pickup_wait') or 60)) for r in rids
+                    if not self.procs.running(r, 'serve_tour')]
+        if a == 'stop':
+            return [self.service.stop(r) for r in rids if self.procs.running(r, 'serve_tour')]
+        if a == 'loaded':
+            return self.service.loaded(rid, str(b.get('table', '')))
+        if a == 'taken':
+            return self.service.taken(rid)
         if a == 'clear':
-            return self.orders.clear_done()
-        raise ValueError(f'주문 동작 {a!r} 없음 (add / cancel / auto / clear)')
+            return self.service.clear()
+        raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / loaded / taken / clear)')
 
     def teleop(self, robot_id, linear, angular):
         """수동 조종 (held button). Refused while Nav2 or a serving tour drives the robot; stop always goes."""
@@ -378,8 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
             if url.path == '/api/proc/stop_all':
                 return self.send(200, {'ok': True, 'result': FLEET.procs.stop_all(b.get('robot'))})
-            if url.path == '/api/orders':     # {action: add|cancel|auto|clear, table / id / on}
-                return self.send(200, {'ok': True, 'result': FLEET.order_action(b)})
+            if url.path == '/api/service':    # {action: start|stop|loaded|taken|clear, robot, table}
+                return self.send(200, {'ok': True, 'result': FLEET.service_action(b)})
             if url.path == '/api/traffic':    # {enabled: bool}
                 return self.send(200, {'ok': True, 'result': FLEET.traffic.set_enabled(b.get('enabled'))})
             route = ROUTES.get(url.path)

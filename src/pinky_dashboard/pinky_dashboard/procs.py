@@ -143,6 +143,8 @@ class ProcessManager:
         env = dict(os.environ, ROS_DOMAIN_ID=str(robot['domain_id']), PYTHONUNBUFFERED='1',
                    RCUTILS_COLORIZED_OUTPUT='0')
         opt = {o['key']: options.get(o['key'], o['default']) for o in ITEMS[item]['options']}
+        if item == 'serve_tour':          # set by the dashboard itself (서빙 운영), not shown in the 실행 tab
+            opt.update({k: options[k] for k in ('service', 'pickup_wait', 'load_first', 'wait_load') if k in options})
         if item == 'sim':                 # one world, every robot; the bridge picks each robot's domain
             cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_sim_two.launch.py', f'robots:={self.fleet.robots_file}',
                    'nav:=false', f'viewer:={str(bool(opt["viewer"])).lower()}',
@@ -165,11 +167,17 @@ class ProcessManager:
                    f'use_sim_time:={str(sim_on)}']
         elif item == 'serve_tour':
             cmd = ['ros2', 'run', 'pinky_serving_sim', 'serve_tour']
-            stops = str(opt['stops']).split()
-            if stops:
+            stops = str(opt.get('stops') or '').split()
+            if stops and not opt.get('service'):
                 cmd += ['--stops'] + stops
-            if opt.get('load_first'):                 # 주문 배정: the arm loads the tray before it leaves
+            if opt.get('load_first'):                 # a fixed wait before leaving
                 cmd += ['--load-first', str(float(opt['load_first']))]
+            if opt.get('service'):                    # 서빙 운영: drinks decide where it goes (tray/loaded)
+                cmd = ['ros2', 'run', 'pinky_serving_sim', 'serve_tour', '--service',
+                       '--pickup-wait', str(float(opt.get('pickup_wait') or 60))]
+                stops = []
+            if opt.get('wait_load'):                  # 주문 배정: leave when tray/loaded names this order
+                cmd += ['--wait-load', str(opt['wait_load'])]
         else:
             raise KeyError(f'실행 항목 {item!r} 없음')
         return cmd, env

@@ -487,44 +487,75 @@ function tableNames() { return MAP ? MAP.tables.map((t) => t.name).sort() : ['T1
 function cmdStops(r) {      // the tour ends in the free pickup zone on the side it comes out on
   return (cmdSel[r.id] || []).map((t) => 'serve_' + t).concat(['pickup']);
 }
-// ------------------------------------------------------------------ 주문 (orders)
-const ORD_STATE = { queued: ['대기 중', 'warn'], serving: ['서빙 중', 'ok'], done: ['완료', ''], failed: ['실패', 'bad'], canceled: ['취소', ''] };
-let ordSig = '';
-function renderOrders(s) {
-  const o = s.fleet.orders; if (!o) return;
-  const tables = Object.keys(o.sides).sort();
-  const sig = tables.join(',');
-  if (sig !== ordSig) {
-    ordSig = sig;
-    $('ord-tables').innerHTML = tables.map((t) => `<button class="primary" data-oadd="${t}">${t}
-      <span class="muted small">${o.sides[t].side.replace('pickup_', '픽업 ')}</span></button>`).join('');
+// ------------------------------------------------------------------ 서빙 운영 (drink-triggered service)
+const SVC_STATE = { idle: ['픽업존 대기', ''], waiting_cross: ['건너편 픽업존 빌 때까지', 'warn'], to_table: ['테이블로', 'ok'],
+  at_table: ['음료 가져가길 기다림', 'warn'], returning: ['돌아오는 중', 'ok'], waiting_zone: ['픽업존 빌 때까지', 'warn'],
+  moving: ['픽업존 옮김', 'ok'], failed: ['실패', 'bad'] };
+let svcSig = '';
+function renderService(s) {
+  const v = s.fleet.service; if (!v) return;
+  const sig = JSON.stringify([s.robots.map((r) => r.id), v.tables]);
+  if (sig !== svcSig) {
+    svcSig = sig;
+    $('svc-robots').innerHTML = s.robots.map((r) => `<div class="svc-robot" style="--c:${r.color}" id="svc-${r.id}">
+      <div class="row"><b style="color:${r.color}">${esc(r.name)}</b> <span class="tag" data-c="st"></span> <span class="muted small" data-c="where"></span>
+        <span style="margin-left:auto"></span><button class="ghost tiny" data-sstart="${r.id}">시작</button><button class="ghost tiny" data-sstop="${r.id}">정지</button></div>
+      <div class="svc-sim" data-c="sim"><span class="muted small">시뮬 · 음료 올림 →</span>
+        ${v.tables.map((t) => `<button class="primary tiny" data-sload="${r.id}" data-table="${t}">${t}</button>`).join('')}
+        <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div></div>`).join('');
   }
-  if (document.activeElement !== $('ord-auto')) $('ord-auto').checked = o.auto;
+  let busy = 0;
+  s.robots.forEach((r) => {
+    const el = $('svc-' + r.id); if (!el) return;
+    const st = v.robots[r.id] || {};
+    const q = (c) => el.querySelector(`[data-c="${c}"]`);
+    const [lbl, cls] = st.state ? (SVC_STATE[st.state] || [st.state, '']) : [st.running ? '시작 중' : '꺼짐', ''];
+    q('st').textContent = lbl; q('st').className = 'tag ' + cls;
+    if (st.state && st.state !== 'idle') busy += 1;
+    let where = [st.table, (st.zone || '').replace('pickup_', '픽업 ')].filter(Boolean).join(' · ');
+    if (st.state === 'at_table' && st.until) where += ` · ${Math.max(0, st.until - Date.now() / 1000).toFixed(0)} s 남음`;
+    if (st.note) where += ` · ${st.note}`;
+    q('where').textContent = where;
+    const sim = r.topics.ground_truth && r.topics.ground_truth.age !== null && r.topics.ground_truth.age < 1.5;
+    q('sim').hidden = !sim;
+    el.querySelectorAll('[data-sload]').forEach((b) => {
+      b.disabled = st.state !== 'idle';
+      const cross = !!st.zone && !(v.sides[b.dataset.table] || []).some((o) => o.side === st.zone);
+      b.classList.toggle('cross', cross);     // other aisle: leaves once the other pickup zone is empty
+      b.title = cross ? '건너편 통로 테이블 — 건너편 픽업존이 비어야 출발' : '';
+    });
+    el.querySelector('[data-staken]').disabled = st.state !== 'at_table';
+    el.querySelector('[data-sstart]').disabled = !!st.running;
+    el.querySelector('[data-sstop]').disabled = !st.running;
+  });
+  const on = s.robots.filter((r) => (v.robots[r.id] || {}).running).length;
+  $('svc-count').textContent = on ? `운영 ${on}대${busy ? ` · 서빙 ${busy}` : ''}` : '꺼짐';
   const name = (rid) => { const r = s.robots.find((x) => x.id === rid); return r ? `<span style="color:${r.color}">${esc(r.name)}</span>` : '—'; };
-  const t = (v) => (v ? new Date(v * 1000).toLocaleTimeString() : '');
-  const rows = o.orders.slice().reverse();
-  const open = o.orders.filter((x) => x.state === 'queued' || x.state === 'serving').length;
-  $('ord-count').textContent = open ? `진행 ${open}` : '없음';
-  $('ord-table').innerHTML = '<tr><th>#</th><th>테이블</th><th>상태</th><th>로봇</th><th>받은 시각</th><th>걸린 시간</th><th></th></tr>'
-    + (rows.length ? rows.map((x) => {
-      const [lbl, cls] = ORD_STATE[x.state] || [x.state, ''];
-      const dur = x.started ? ((x.ended || Date.now() / 1000) - x.started) : null;
-      return `<tr><td>${x.id}</td><td><b>${x.table}</b></td><td><span class="tag ${cls}">${lbl}</span>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</td>
-        <td>${name(x.robot)}</td><td>${t(x.created)}</td><td>${dur !== null ? fmt(dur, 0) + ' s' : ''}</td>
-        <td>${x.state === 'queued' ? `<button class="ghost tiny" data-ocancel="${x.id}">취소</button>` : ''}</td></tr>`;
-    }).join('') : '<tr><td colspan="7" class="muted">주문 없음</td></tr>');
+  const t = (x) => (x ? new Date(x * 1000).toLocaleTimeString() : '');
+  const d = (a, b) => (a && b ? fmt(b - a, 0) + ' s' : '');
+  const rows = v.trips.slice().reverse();
+  const done = v.trips.filter((x) => x.result === 'done');
+  const avg = done.length ? done.reduce((a, x) => a + (x.end - x.start), 0) / done.length : null;
+  $('svc-sum').textContent = v.trips.length ? `완료 ${done.length} · 실패 ${v.trips.filter((x) => x.result === 'failed').length}${avg !== null ? ` · 평균 ${fmt(avg, 0)} s` : ''}` : '';
+  $('svc-table').innerHTML = '<tr><th>출발</th><th>로봇</th><th>테이블</th><th>가는 시간</th><th>테이블에서</th><th>음료</th><th>돌아온 시간</th><th>결과</th></tr>'
+    + (rows.length ? rows.map((x) => `<tr><td>${t(x.start)}</td><td>${name(x.robot)}</td><td><b>${esc(x.table || '')}</b></td>
+      <td>${d(x.start, x.arrive)}</td><td>${d(x.arrive, x.leave)}</td><td>${x.taken === null || x.taken === undefined ? '' : x.taken ? '가져감' : '60 s 지남'}</td>
+      <td>${d(x.leave, x.end)}</td><td><span class="tag ${x.result === 'done' ? 'ok' : x.result === 'failed' ? 'bad' : 'warn'}">${{ done: '완료', failed: '실패', serving: '진행 중' }[x.result] || x.result}</span>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</td></tr>`).join('')
+      : '<tr><td colspan="8" class="muted">기록 없음</td></tr>');
 }
-$('orders-card').addEventListener('click', (e) => {
+$('svc-card').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.oadd) act(b, () => api('/api/orders', { action: 'add', table: b.dataset.oadd }), `주문: ${b.dataset.oadd}`);
-  if (b.dataset.ocancel) act(b, () => api('/api/orders', { action: 'cancel', id: b.dataset.ocancel }), `주문 #${b.dataset.ocancel} 취소`);
-  if (b.id === 'ord-clear') act(b, () => api('/api/orders', { action: 'clear' }), '끝난 주문 지움');
+  if (b.id === 'svc-start') act(b, () => api('/api/service', { action: 'start' }), '두 대 서빙 운영 시작');
+  if (b.id === 'svc-stop') act(b, () => api('/api/service', { action: 'stop' }), '서빙 운영 정지');
+  if (b.id === 'svc-clear') act(b, () => api('/api/service', { action: 'clear' }), '끝난 기록 지움');
+  if (b.dataset.sstart) act(b, () => api('/api/service', { action: 'start', robot: b.dataset.sstart }), '서빙 운영 시작');
+  if (b.dataset.sstop) act(b, () => api('/api/service', { action: 'stop', robot: b.dataset.sstop }), '서빙 운영 정지');
+  if (b.dataset.sload) act(b, () => api('/api/service', { action: 'loaded', robot: b.dataset.sload, table: b.dataset.table }), `음료 올림: ${b.dataset.table} → 출발`);
+  if (b.dataset.staken) act(b, () => api('/api/service', { action: 'taken', robot: b.dataset.staken }), '음료 가져감 → 돌아옴');
 });
-$('ord-auto').addEventListener('change', (e) => act(null, () => api('/api/orders', { action: 'auto', on: e.target.checked }),
-  e.target.checked ? '자동 배정 켬' : '자동 배정 끔'));
 
 function renderCommand(s) {
-  renderOrders(s);
+  renderService(s);
   const sig = JSON.stringify([s.robots.map((r) => r.id), !!MAP]);
   if (sig !== cmdSig) {
     cmdSig = sig;

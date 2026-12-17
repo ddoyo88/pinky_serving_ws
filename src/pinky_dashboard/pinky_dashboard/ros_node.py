@@ -202,6 +202,19 @@ class RobotNode(Node):
         self.hold_pub = self.create_publisher(String, 'traffic/hold', QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.hold_pub.publish(String(data=''))
+        # the drink is on the tray (the arm; the dashboard's 음료 올림 or its simulated arm): serve_tour --wait-load
+        self.loaded_pub = self.create_publisher(String, 'tray/loaded', QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        # 서빙 운영 (serve_tour --service): its state, and the sim-only drink buttons
+        self.service = {}
+        self.create_subscription(String, 'service/state', self.on_service, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.taken_pub = self.create_publisher(String, 'tray/taken', latched)
+        self.move_pub = self.create_publisher(String, 'service/move', latched)
+        self.loaded_msg = {}            # last tray/loaded (whoever sent it: the arm itself, or us)
+        self.create_subscription(String, 'tray/loaded', self.on_loaded, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pickup_pub = self.create_publisher(String, 'traffic/pickup_free', QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.traffic = None             # this robot's part in a give-way episode (set by the traffic manager)
@@ -387,6 +400,32 @@ class RobotNode(Node):
             raise RuntimeError(f'{self.robot["name"]}: 진행 중인 이동이 없습니다')
         handle.cancel_goal_async()
         self.note('명령: 이동 취소')
+
+    def on_loaded(self, msg):
+        try:
+            self.loaded_msg = json.loads(msg.data or '{}')
+        except ValueError:
+            self.loaded_msg = {}
+
+    def on_service(self, msg):
+        try:
+            self.service = json.loads(msg.data or '{}')
+        except ValueError:
+            self.service = {}
+
+    def tray_loaded(self, table, by='대시보드'):
+        """Simulator stand-in for the arm: a drink for `table` is on the tray (serve_tour --service leaves)."""
+        self.loaded_pub.publish(String(data=json.dumps({'table': table, 'by': by, 't': time.time()})))
+        self.note(f'음료 올림: {table} ({by})')
+
+    def tray_taken(self, by='대시보드'):
+        """Simulator stand-in for the tray sensor: the guest took the drink."""
+        self.taken_pub.publish(String(data=json.dumps({'by': by, 't': time.time()})))
+        self.note(f'음료 가져감 ({by})')
+
+    def service_move(self, zone, why=''):
+        self.move_pub.publish(String(data=json.dumps({'zone': zone, 't': time.time()})))
+        self.note(f'{zone}(으)로 옮김' + (f' — {why}' if why else ''))
 
     def set_pickup_free(self, names):
         """Tell serve_tour which pickup zones it may park in (traffic/pickup_free, JSON list, latched)."""
@@ -992,6 +1031,7 @@ class RobotNode(Node):
         """관제 data; full adds trail, plan and lidar points."""
         mp = self.map_pose()
         out = {'pose': mp, 'nav': dict(self.nav), 'cmd': self.cmd, 'collision': dict(self.collision),
+               'service': dict(self.service),
                'amcl': self.amcl and {'std': self.amcl['std'], 'yaw_std': self.amcl['yaw_std']},
                'loc_error': None}
         if mp and mp[3] == 'amcl' and self.gt is not None and self.topic_alive('ground_truth'):

@@ -67,14 +67,168 @@ def path_msg(nav, pts):
     return m
 
 
+class Clock0:
+    """Clock for service legs (no per-stop timeout: a drink may take a while)."""
+    def __init__(self):
+        self.t0, self.held = time.monotonic(), 0.0
+
+    def over(self):
+        return False
+
+
+def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, where, before_then, free_wait,
+            publish_route):
+    """서빙 운영: the robot whose tray gets a drink leaves at once.
+
+    In:  tray/loaded {"table": "T3", ...}  the arm put a drink for that table on the tray (real: arm / tray sensor;
+                                           simulator: the dashboard's 음료 올림)
+         tray/taken  {...}                 the drink was taken at the table (real: tray sensor; sim: 음료 가져감)
+         service/move {"zone": "pickup_1"} move to the other pickup zone (the dashboard: the other robot is
+                                           coming back to the zone this one waits in)
+    Out: service/state {"state": idle|to_table|at_table|returning|waiting_zone|moving|failed, ...} (latched)
+    """
+    qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    inbox = {'tray/loaded': None, 'tray/taken': None, 'service/move': None}
+    for topic in inbox:
+        nav.create_subscription(String, topic, lambda m, t=topic: inbox.__setitem__(t, m.data), qos)
+    state_pub = nav.create_publisher(String, 'service/state', qos)
+    serves = data.get('serves') or {f'serve_{t}': t for t in TABLES}
+    exits = data.get('exits', {})
+    zones = sorted(n for n in poses if n.startswith('pickup_'))
+
+    def say(state, **kw):
+        kw.update(state=state, t=time.time())
+        state_pub.publish(String(data=json.dumps(kw, ensure_ascii=False)))
+        print(f'  [{state}] ' + ' '.join(f'{k}={v}' for k, v in kw.items() if k not in ('state', 't')), flush=True)
+
+    def spin(sec=0.05):
+        rclpy.spin_once(nav, timeout_sec=sec)
+
+    for _ in range(20):                                   # latched messages from before we started: already done
+        spin()
+    seen = dict(inbox)
+
+    def new(topic):
+        if inbox[topic] is not None and inbox[topic] != seen[topic]:
+            seen[topic] = inbox[topic]
+            try:
+                return json.loads(inbox[topic] or '{}')
+            except ValueError:
+                return {}
+        return None
+
+    def my_zone():
+        me = where()
+        if not me:
+            return None
+        z = min(zones, key=lambda n: math.hypot(me[0] - poses[n]['x'], me[1] - poses[n]['y']))
+        return z if math.hypot(me[0] - poses[z]['x'], me[1] - poses[z]['y']) < 0.10 else None
+
+    def wait_zone_free(e):
+        """Before driving to the aisle's west end: the pickup zone on this side must be free (else wait here,
+        in the aisle, clear of the strip the other robot uses to move away)."""
+        end = poses[e['then'][-1]]
+        z = min(zones, key=lambda n: abs(poses[n]['y'] - end['y']))
+        said = False
+        while free_wait['v'] is not None and z not in free_wait['v']:
+            if not said:
+                say('waiting_zone', zone=z)
+                said = True
+            spin(0.1)
+        if said:
+            say('returning', zone=z)
+
+    before_then['f'] = wait_zone_free
+    for _ in range(50):                                   # TF may not be there yet right after start
+        if where():
+            break
+        spin(0.1)
+    idle_zone = {'z': my_zone(), 't': time.time(), 'failed': False}
+    say('idle', zone=idle_zone['z'])
+    while rclpy.ok():
+        spin(0.1)
+        if not idle_zone['failed'] and time.time() - idle_zone['t'] > 1.0:             # keep the zone current while parked (TF comes late)
+            idle_zone['t'] = time.time()
+            z = my_zone()
+            if z != idle_zone['z']:
+                idle_zone['z'] = z
+                say('idle', zone=z)
+        mv = new('service/move')
+        if mv and mv.get('zone') in poses:
+            idle_zone['failed'] = False
+            say('moving', zone=mv['zone'])
+            clock = Clock0()
+            r = leave_pickup(clock, poses[mv['zone']])
+            r = park(mv['zone'], clock) if r == 'ok' else r
+            idle_zone['z'], idle_zone['failed'] = my_zone(), r != 'ok'
+            say('idle' if r == 'ok' else 'failed', zone=idle_zone['z'], note='' if r == 'ok' else 'move failed')
+            continue
+        msg = new('tray/loaded')
+        if not msg:
+            continue
+        idle_zone['failed'] = False
+        table = str(msg.get('table', ''))
+        stops = [st for st, t in serves.items() if t == table and st in poses]
+        if not stops:
+            say('idle', zone=my_zone(), note=f'unknown table {table!r}')
+            continue
+        me = where()
+        stop = min(stops, key=lambda st: abs(poses[st]['y'] - me[1]) if me else 0)   # T2: the aisle it is on
+        side = min(zones, key=lambda n: abs(poses[n]['y'] - poses[stop]['y']))
+        here = my_zone()
+        if here and side != here and free_wait['v'] is not None and side not in free_wait['v']:
+            say('waiting_cross', table=table, stop=stop, zone=here, cross=side)   # turning out sweeps that zone
+            while rclpy.ok() and free_wait['v'] is not None and side not in free_wait['v']:
+                spin(0.1)
+        say('to_table', table=table, stop=stop)
+        clock = Clock0()
+        publish_route([(poses[stop]['x'], poses[stop]['y'])])
+        r = go(stop, clock)
+        if r != 'ok':
+            idle_zone['failed'] = True
+            say('failed', table=table, note='could not reach the table')
+            continue
+        publish_route([])                                 # standing: the dashboard treats it as an obstacle now
+        deadline = time.time() + a.pickup_wait
+        say('at_table', table=table, until=deadline)
+        new('tray/taken')                                 # only a pickup after arriving counts
+        taken = False
+        while time.time() < deadline:
+            spin(0.1)
+            if new('tray/taken') is not None:
+                taken = True
+                break
+        say('returning', table=table, taken=taken)
+        r, _ = exit_leg(exits[stop], 0, clock) if stop in exits else ('ok', 0.0)
+        if r != 'ok':
+            idle_zone['failed'] = True
+            say('failed', table=table, note='U-turn exit failed')
+            continue
+        z = pick_pickup()
+        publish_route([(poses[z]['x'], poses[z]['y'])])
+        r = park(z, clock)
+        publish_route([])
+        idle_zone['z'], idle_zone['failed'] = my_zone(), r != 'ok'
+        say('idle' if r == 'ok' else 'failed', zone=idle_zone['z'] or z, table=table, taken=taken,
+            note='' if r == 'ok' else 'parking failed')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stops', nargs='+', default=None, help='default: every table, back to a pickup zone after each')
     ap.add_argument('--load', type=float, default=3.0, help='seconds parked in a pickup zone while the arm loads the tray')
     ap.add_argument('--load-first', type=float, default=0.0, help='seconds before the first stop (the arm loads the tray)')
+    ap.add_argument('--service', action='store_true',
+                    help='keep serving: wait in a pickup zone for a drink (tray/loaded {"table": ...}), go at once, wait at '
+                         'the table until it is taken (tray/taken) or --pickup-wait s, U-turn back, again')
+    ap.add_argument('--pickup-wait', type=float, default=60.0, help='service: max seconds at the table')
+    ap.add_argument('--wait-load', default='', help="order id: leave the moment tray/loaded says this order's drink is "
+                                                     "on the tray (the arm, or the dashboard's 음료 올림)")
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
     ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
+    if a.service:
+        a.stops = []                                      # no fixed tour: each drink says where to go
     if a.stops is None:
         a.stops = list(DEFAULT)
     data = yaml.safe_load((Path(get_package_share_directory('pinky_serving_sim')) / 'config' / 'poses.yaml')
@@ -194,7 +348,34 @@ def main():
         out = p0['x'] + TURN_OUT
         n = max(2, int((out - me[0]) / 0.02))
         pts = [(me[0] + (out - me[0]) * i / n, me[1], 0.0) for i in range(n + 1)]
-        return follow(pts, clock, 'leave pickup')
+        r = follow(pts, clock, 'leave pickup')
+        if r != 'ok' or side == mine:
+            return r
+        return cross(out, me[1], home[side]['y'], clock)
+
+    def turn_to(yaw, clock):
+        """Spin on the spot to `yaw` (Nav2 Spin, collision-checked)."""
+        me = where()
+        if not me:
+            return 'failed'
+        d = math.atan2(math.sin(yaw - me[2]), math.cos(yaw - me[2]))
+        if abs(d) < 0.05:
+            return 'ok'
+        return run(lambda: nav.spin(spin_dist=d, time_allowance=30), clock)
+
+    def cross(x, y0, y1, clock):
+        """From one aisle line to the other along x (the turn point east of the pickup zones), as straight
+        moves: spin to face along the strip, drive straight, spin to face east. Nav2's own path here curves
+        into the pickup zones (the strip is narrower than the turning circle)."""
+        print(f'  crossing at x {x:.2f}: y {y0:.2f} -> {y1:.2f}', flush=True)
+        head = math.pi / 2 if y1 > y0 else -math.pi / 2
+        for step in (lambda: turn_to(head, clock),
+                     lambda: follow([(x, y0 + (y1 - y0) * i / 25, head) for i in range(26)], clock, 'crossing'),
+                     lambda: turn_to(0.0, clock)):
+            r = step()
+            if r != 'ok':
+                return r
+        return 'ok'
 
     def go_pose(p, clock):
         while True:
@@ -235,7 +416,14 @@ def main():
         then_pts = [(poses[n]['x'], poses[n]['y']) for n in e['then']] + later_points(k)
         pocket = e['pocket']
         x_arc = e['arc_x']['inner']                      # half circle starts here (x of its centre)
-        publish_route([(p[0], p[1]) for p in e['inner']] + then_pts, pocket)
+        me = where()
+        lead = [(me[0], me[1])] if me else []
+        publish_route(lead + [(p[0], p[1]) for p in e['inner']] + then_pts, pocket)
+        decide = time.monotonic() + 0.6                   # the dashboard sees the route (traffic ticks 0.25 s)...
+        while time.monotonic() < decide:
+            rclpy.spin_once(nav, timeout_sec=0.05)
+        if hold['v'] == 'wait':                           # ...and may say wait: the back-up is not interruptible
+            clock.held += wait_release()
         yielding = hold['v'].startswith('yield')
         r = back(e['back_outer'] if yielding else e['back'], e['line_y'], clock)
         if r != 'ok':
@@ -305,6 +493,8 @@ def main():
             publish_route(then_pts)
             if r != 'ok':
                 return r, gave
+        if before_then['f']:
+            before_then['f'](e)                          # service: wait here until the pickup zone ahead is free
         for n in e['then']:
             r = go(n, clock)
             if r != 'ok':
@@ -312,6 +502,7 @@ def main():
         return 'ok', gave
 
     west = {n: poses[n] for n in ('loop_west_lo', 'loop_west_hi') if n in poses}
+    before_then = {'f': None}
 
     def pick_pickup():
         """Pickup zones are not fixed per robot: the one on the side the robot comes out on (nearest in y).
@@ -362,6 +553,24 @@ def main():
         legs.append((name, 'goal', name))
         if name in exits:
             legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
+    if a.service:
+        service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, where, before_then, free_wait,
+                publish_route)
+        return
+    if a.wait_load:
+        loaded = {'v': None}
+        nav.create_subscription(String, 'tray/loaded', lambda m: loaded.update(v=m.data), QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        print(f'  waiting for the drink (order {a.wait_load})', flush=True)
+        t0 = time.monotonic()
+        while True:
+            rclpy.spin_once(nav, timeout_sec=0.05)
+            try:
+                if loaded['v'] and str(json.loads(loaded['v']).get('order')) == str(a.wait_load):
+                    break
+            except ValueError:
+                pass
+        print(f'  loaded after {time.monotonic() - t0:.1f}s — leaving now', flush=True)
     if a.load_first > 0:
         print(f'  loading ({a.load_first:.0f}s, arm)', flush=True)    # the arm puts the drink on the tray
         time.sleep(a.load_first)

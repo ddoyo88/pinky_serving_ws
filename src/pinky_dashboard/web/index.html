@@ -75,14 +75,17 @@
     </div>
   </section>
   <section class="page" id="page-command" hidden>
-    <div class="card orders-card" id="orders-card">
-      <h2>주문 <span class="tag" id="ord-count"></span>
-        <label class="small" style="margin-left:auto"><input type="checkbox" id="ord-auto" checked> 자동 배정</label>
-        <button class="ghost tiny" id="ord-clear">끝난 주문 지우기</button></h2>
-      <div class="row ord-add" id="ord-tables"></div>
-      <div class="guide small">테이블을 누르면 주문이 쌓이고, 픽업존에 서 있는 로봇에게 차례로 배정됩니다 — 팔이 트레이에 싣고(3 s) 출발 → 서빙 → U턴 → 나온 쪽 픽업존.
-        픽업 1(아래 통로)은 T2 · T3 · T5, 픽업 2(위 통로)는 T1 · T4. 다른 로봇이 돌아올 자리에 서 있으면 맞은편 주문을 같이 받아 자리를 바꾸거나, 없으면 비켜 줌.</div>
-      <table class="tbl" id="ord-table"></table>
+    <div class="card orders-card" id="svc-card">
+      <h2>서빙 운영 <span class="tag" id="svc-count"></span>
+        <button class="primary tiny" id="svc-start" style="margin-left:auto">두 대 운영 시작</button>
+        <button class="ghost tiny" id="svc-stop">정지</button></h2>
+      <div class="guide small">픽업존에서 기다리다가 <b>음료가 트레이에 올려진 로봇이 바로 출발</b> → 그 음료의 테이블 → 음료를 가져갈 때까지(최대 60 s) 기다림 → U턴 → 나온 쪽 픽업존으로 후진 주차. 배정은 없음: 팔이 어느 트레이에 올리느냐가 곧 배정.
+        실제 로봇은 팔 · 트레이 센서가 <code>tray/loaded</code> · <code>tray/taken</code>을 보냅니다. <b>시뮬레이션에서만</b> 아래 버튼이 그 대신입니다.
+        건너편 통로 테이블(픽업 1 → T1 · T4, 픽업 2 → T3 · T5)은 건너편 픽업존이 비어야 출발합니다.</div>
+      <div class="grid g2" id="svc-robots"></div>
+      <h3 class="small" style="margin:12px 0 4px;display:flex;align-items:center">서빙 기록 <span class="muted small" id="svc-sum" style="margin-left:8px"></span>
+        <button class="ghost tiny" id="svc-clear" style="margin-left:auto">기록 지우기</button></h3>
+      <table class="tbl" id="svc-table"></table>
     </div>
     <div class="grid g2" id="cmd-robots"></div>
     <div class="guide small">서빙 지시: 테이블을 누른 순서대로 들르고 끝나면 통로에서 나온 쪽의 빈 픽업존(팔 아래)으로 후진 주차합니다 (실행 탭의 서빙 투어와 같음, Nav2가 먼저 떠 있어야 함).
