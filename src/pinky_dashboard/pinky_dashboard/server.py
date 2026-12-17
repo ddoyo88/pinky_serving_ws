@@ -59,17 +59,28 @@ class Fleet:
             self.contexts.append(context)
             self.executors.append(executor)
         self.procs = ProcessManager(self, str(ws_dir))
-        try:
-            self.map = cafe_map.load()
-        except Exception as error:      # the page still works without the map
-            self.map = None
-            print(f'[pinky_dashboard] 카페 지도 없음: {error}')
+        self.map, self.map_stamp = None, None
+        self.refresh_map()
         self.traffic = Traffic(self)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
-            p = poses.get(node.robot.get('start_pose', 'waiting_1'))
+            p = poses.get(node.robot.get('start_pose', 'pickup_1'))
             if p:
                 node.start_pose = (p['x'], p['y'], p['yaw'])
+
+    def refresh_map(self):
+        """(Re)load the cafe map when its files changed (`generate` after a layout edit): the 관제 page
+        reloads it when map_version changes, no dashboard restart needed."""
+        stamp = cafe_map.stamp()
+        if stamp == self.map_stamp:
+            return
+        try:
+            self.map = cafe_map.load()
+            self.map['info']['version'] = stamp
+        except Exception as error:      # the page still works without the map
+            self.map = None
+            print(f'[pinky_dashboard] 카페 지도 없음: {error}')
+        self.map_stamp = stamp
 
     def get(self, robot_id):
         if robot_id not in self.nodes:
@@ -94,7 +105,9 @@ class Fleet:
             robots.append(snap)
         fleet = self.fleet_state(robots)
         fleet['traffic'] = self.traffic.state()
-        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet}
+        self.refresh_map()
+        return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
+                'map_version': self.map_stamp}
 
     @staticmethod
     def fleet_state(robots):
@@ -107,21 +120,21 @@ class Fleet:
                     pairs.append({'a': a['id'], 'b': b['id'], 'distance': math.hypot(pa[0] - pb[0], pa[1] - pb[1])})
         return {'pairs': pairs, 'min_distance': min((p['distance'] for p in pairs), default=None)}
 
-    # ---------------------------------------------------------------- 명령: pickup / waiting
+    # ---------------------------------------------------------------- 명령: pickup
     def zone(self, name):
         for z in (self.map['info']['zones'] if self.map else []):
             if z['name'] == name:
                 return z['rect']
         return None
 
-    def waiting_zones(self):
-        return sorted(z['name'] for z in (self.map['info']['zones'] if self.map else []) if z['name'].startswith('waiting'))
+    def pickup_zones(self):
+        return sorted(z['name'] for z in (self.map['info']['zones'] if self.map else []) if z['name'].startswith('pickup_'))
 
-    def free_waiting(self, node):
-        """Waiting zones not taken by another robot (standing in it, or its goal / tour ends there).
-        Waiting zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
+    def free_pickup(self, node):
+        """Pickup zones not taken by another robot (standing in it, or its goal / tour ends there).
+        Pickup zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
         free = []
-        for name in self.waiting_zones():
+        for name in self.pickup_zones():
             r = self.zone(name)
             taken = False
             for other in self.nodes.values():
@@ -139,21 +152,21 @@ class Fleet:
         return free
 
     def command(self, robot_id, target):
-        """Send a robot to the pickup zone (one robot at a time) or to the nearest free waiting zone."""
+        """Send a robot to the nearest free pickup zone (under the arm), or to a named pose."""
         node = self.get(robot_id)
         name = node.robot['name']
         poses = self.map['info']['poses'] if self.map else {}
         if target == 'pickup':
-            place, label = 'pickup', '픽업존'
-        elif target == 'waiting':
-            free = self.free_waiting(node)
+            free = self.free_pickup(node)
             if not free:
-                raise RuntimeError('빈 대기존이 없습니다')
+                raise RuntimeError('빈 픽업존이 없습니다')
             me = node.map_pose()
             place = min(free, key=lambda n: abs(poses[n]['y'] - me[1]) if me and n in poses else 0)
-            label = '대기 ' + place.rsplit('_', 1)[-1] if place.startswith('waiting_') else place
+        elif target in poses:
+            place = target
         else:
-            raise ValueError(f'목적지 {target!r} 없음 (pickup / waiting)')
+            raise ValueError(f'목적지 {target!r} 없음 (pickup 또는 poses.yaml 이름)')
+        label = '픽업 ' + place.rsplit('_', 1)[-1] if place.startswith('pickup_') else place
         if place not in poses:
             raise RuntimeError(f'poses.yaml 에 {place} 가 없습니다 (generate 다시 실행)')
         if not node.topic_alive('odom'):
@@ -164,16 +177,6 @@ class Fleet:
             raise RuntimeError(f'{name}: 서빙 투어가 Nav2를 쓰는 중입니다 (실행 탭에서 정지)')
         if self.traffic.busy(node):
             raise RuntimeError(f'{name}: 교통 정리(양보) 중입니다 — 끝나면 다시 보내세요')
-        if target == 'pickup':
-            rect = self.zone('pickup')
-            for other in self.nodes.values():
-                if other is node:
-                    continue
-                if other.heading_to('pickup'):
-                    raise RuntimeError(f'{other.robot["name"]}이(가) 픽업존으로 가는 중입니다 (픽업존은 한 번에 1대)')
-                p = other.map_pose()
-                if rect and p and rect[0] - 0.1 <= p[0] <= rect[2] + 0.1 and rect[1] - 0.1 <= p[1] <= rect[3] + 0.1:
-                    raise RuntimeError(f'픽업존에 {other.robot["name"]}이(가) 있습니다 (먼저 대기존으로 보내세요)')
         pose = poses[place]
         return node.go_to(place, (pose['x'], pose['y'], pose['yaw']), label)
 

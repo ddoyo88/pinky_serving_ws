@@ -75,9 +75,9 @@ def update_nav2_footprint(lay, path):
     import re
     fp = str(footprint(lay.raw))
     text, n = re.subn(r"footprint: '\[\[.*?\]\]'.*", f"footprint: '{fp}'  # cafe: body + tray (generate.py)", path.read_text())
-    x, y, yaw = lay.poses['waiting_1']
+    x, y, yaw = lay.poses['pickup_1']
     text = re.sub(r'initial_pose: \{.*', f'initial_pose: {{x: {x:.3f}, y: {y:.3f}, z: 0.0, yaw: {yaw:.3f}}}'
-                  '  # cafe: waiting_1 pose = default spawn (generate.py)', text)
+                  '  # cafe: pickup_1 pose = default spawn (generate.py)', text)
     path.write_text(text)
     return n
 

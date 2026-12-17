@@ -96,14 +96,11 @@ def load(path=LAYOUT):
                      tuple(z[name]['color']), collide=False, alpha=0.6))
     loop_routes(out, c, tx, gap + sx)
 
-    # waiting: footprint centred in the zone; pickup: tray rear wall_gap from the west wall
+    # pickup_*: parked facing east, tray rear wall_gap from the west wall (under the arm)
     foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
-    foot_len = foot_back + mm(r['body']['front'])
-    for name in sorted(n for n in z if n.startswith('waiting')):     # one parking spot per robot
+    for name in sorted(n for n in z if n.startswith('pickup')):      # one parking spot per robot
         wx0, wy0, wx1, wy1 = map(mm, z[name]['rect'])
-        out.poses[name] = ((wx0 + wx1) / 2 + foot_back - foot_len / 2, (wy0 + wy1) / 2, 0.0)
-    px0, py0, px1, py1 = map(mm, z['pickup']['rect'])
-    out.poses['pickup'] = (px0 + mm(r['wall_gap']) + foot_back, (py0 + py1) / 2, 0.0)
+        out.poses[name] = (wx0 + mm(r['wall_gap']) + foot_back, (wy0 + wy1) / 2, 0.0)
 
     a = c['doosan_arm']
     ax, ay, ar = mm(a['base'][0]), mm(a['base'][1]), mm(a['radius'])
@@ -123,7 +120,7 @@ def loop_routes(out, c, table_x, chair_out):
     is midway between "room to spin next to the wall" and "room to pass the middle-row chairs".
     Exit = [straight ahead past the table's chairs, corner of this aisle, corner of the other aisle,
     west end of the other aisle].
-    The west end stays east of the waiting zones (its turn circle does not reach them).
+    The west end stays east of the pickup zones (its turn circle does not reach them).
     """
     rows = sorted({cy for _, cy in out.tables.values()})
     if len(rows) != 3:
@@ -190,9 +187,9 @@ def loop_routes(out, c, table_x, chair_out):
         if best is None or m > best[0]:
             best = (m, x, ylo, yhi)
     out.loop_margin, x, ylo, yhi = best                                  # m (negative = cannot turn)
-    # west end of the exit: east of the waiting zones, so turning there (turn circle + padding) never
-    # sweeps a robot parked in its waiting zone; it then drives to pickup / its waiting zone.
-    wait_east = max((mm(z['rect'][2]) for n, z in c.get('zones', {}).items() if n.startswith('waiting')),
+    # west end of the exit: east of the pickup zones, so turning there (turn circle + padding) never
+    # sweeps a robot parked in a pickup zone; it then backs into a free pickup zone.
+    wait_east = max((mm(z['rect'][2]) for n, z in c.get('zones', {}).items() if n.startswith('pickup')),
                     default=0.0)
     west = max(r + pad + 0.06, wait_east + r + pad)
     out.west_margin = min(clearance(west, aisles['lo']), clearance(west, aisles['hi']))

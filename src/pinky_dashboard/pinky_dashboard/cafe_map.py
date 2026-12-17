@@ -10,11 +10,28 @@ import cv2
 import yaml
 
 
-def load(share=None):
+FILES = ('maps/cafe.yaml', 'maps/cafe.pgm', 'config/cafe_layout.yaml', 'config/poses.yaml',
+         'params/cafe_nav2_params.yaml')
+
+
+def _share(share=None):
     if share is None:
         from ament_index_python.packages import get_package_share_directory
         share = get_package_share_directory('pinky_serving_sim')
-    share = Path(share)
+    return Path(share)
+
+
+def stamp(share=None):
+    """Changes whenever one of the map's source files changes (mtime + size, links followed)."""
+    try:
+        share = _share(share)
+        return '-'.join(f'{int(st.st_mtime_ns)}:{st.st_size}' for st in (os.stat(share / f) for f in FILES))
+    except Exception:
+        return None
+
+
+def load(share=None):
+    share = _share(share)
     meta = yaml.safe_load((share / 'maps' / 'cafe.yaml').read_text())
     image = cv2.imread(str(share / 'maps' / meta['image']), cv2.IMREAD_GRAYSCALE)
     if image is None:

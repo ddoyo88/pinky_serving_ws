@@ -18,8 +18,8 @@ _P = _poses_file()['poses']
 CX = _P['loop_corner_hi']['x']                       # loop corner x (east passage)
 HI, LO = _P['loop_west_hi']['y'], _P['loop_west_lo']['y']          # top / bottom aisle centre lines
 WEST = _P['loop_west_hi']['x']                       # west end of the loop exit
-W1 = (_P['waiting_1']['x'], _P['waiting_1']['y'])
-W2 = (_P['waiting_2']['x'], _P['waiting_2']['y'])
+W1 = (_P['pickup_1']['x'], _P['pickup_1']['y'])
+W2 = (_P['pickup_2']['x'], _P['pickup_2']['y'])
 T2 = (_P['serve_T2']['x'], _P['serve_T2']['y'])
 
 
@@ -54,9 +54,11 @@ def test_head_on_in_aisle():
 
 
 def test_crossing_ahead_of_both():
-    a = FakeNode(W1 + (0.0,), (0.75, HI))                  # waiting_1 -> top aisle mouth
-    b = FakeNode(W2 + (0.0,), (0.75, LO))                  # waiting_2 -> bottom aisle mouth
-    assert manager().conflict(a, b)['kind'] == 'crossing'
+    a = FakeNode(W1 + (0.0,), (0.75, HI))                  # pickup_1 -> top aisle mouth
+    b = FakeNode(W2 + (0.0,), (0.75, LO))                  # pickup_2 -> bottom aisle mouth
+    # pickup zones on the aisle lines, 460 mm apart: the two paths cross close to both robots (either kind
+    # of meeting, as long as it is caught)
+    assert manager().conflict(a, b)['kind'] in ('crossing', 'head-on')
 
 
 def test_following_is_not_a_conflict():
@@ -108,14 +110,14 @@ def test_meeting_in_east_passage_robot_nearer_the_pocket_yields():
 
 def test_meeting_on_open_west_side_further_robot_waits():
     t = chooser()
-    # scenario 2: one comes west along the top aisle, the other crosses its mouth to waiting_2
+    # scenario 2: one comes west along the top aisle, the other crosses its mouth to pickup_2
     in_aisle, crossing = (1.2, HI, math.pi), (0.4, HI - 0.15, math.pi / 2)
     a_yields, spot, lane = t.choose(in_aisle, crossing, (0.35, HI + 0.02))
     assert (a_yields, spot, lane) == (True, None, None)
 
 
 def test_this_run_robot1_at_corner_robot2_entering_top_aisle_from_west():
-    # 서빙 1 at the top-right corner heading west, 서빙 2 coming from waiting_2 into the top aisle:
+    # 서빙 1 at the top-right corner heading west, 서빙 2 coming from pickup_2 into the top aisle:
     # their closest points are at the aisle mouth (open), but they meet inside the aisle -> 서빙 1 (nearer the pocket) to yield_mid_hi
     t = chooser()
     a = FakeNode((CX - 0.06, HI - 0.02, math.pi), (WEST, HI))
@@ -129,7 +131,7 @@ def test_this_run_robot1_at_corner_robot2_entering_top_aisle_from_west():
 def test_crossing_at_aisle_mouth_is_open_side():
     t = chooser()
     a = FakeNode((1.2, HI, math.pi), (WEST, HI))                 # west along the top aisle
-    b = FakeNode((WEST, LO, math.pi), W2)                        # loop exit -> waiting_2
+    b = FakeNode((WEST, LO, math.pi), W2)                        # loop exit -> pickup_2
     hit = t.conflict(a, b)
     assert hit is None or hit['lane'] is None
 

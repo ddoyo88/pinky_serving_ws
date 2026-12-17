@@ -17,7 +17,7 @@ Where they would meet decides what happens:
      metres, and the pocket entry), the first one backs out to the corner (Nav2 BackUp) and resumes:
      serve_tour re-sends its goal; a dashboard command is re-sent here.
 
-  In the open west side (pickup, waiting zones, aisle mouths): there is room to pass, so the robot
+  In the open west side (pickup zones, aisle mouths): there is room to pass, so the robot
   further from the meeting point just stops where it is until the other has gone by.
 
 Everything runs in the dashboard, which sees both robots (they are in different
@@ -34,10 +34,11 @@ TICK = 0.25
 NEAR = 2.5            # m: robots further apart are not checked
 AHEAD = 2.0           # m of each plan compared
 CONFLICT_D = 0.40     # m: plans closer than this...
-OPPOSED = 0.3         # ...with direction cosine below this (head-on / crossing; above = following)
+OPPOSED = 0.5         # ...with direction cosine below this (head-on / crossing at > 60°; above = following).
+                      # 0.5: paths from the two pickup zones (both on the west wall) to opposite aisles cross at a shallow angle
 PAUSE_R = 1.2         # m: the other robot waits while the first drives in, if this close to the entry
 CLEAR_D = 0.5         # m: clear = this far from the yielder's path and the pocket entry
-CLEAR_PATH = 1.2      # m of the yielder's path checked (its far end may be near the other robot's waiting zone)
+CLEAR_PATH = 1.2      # m of the yielder's path checked (its far end may be near a pickup zone)
 AHEAD_MIN = 0.15      # m: a crossing counts only if it is at least this far ahead on both plans
 WAIT_GAP = 0.45       # m: a meeting neither robot can give way at yet (no pocket) is left until they are this close
 MEET_AHEAD = 1.0      # m: ...and at most this far (further = not yet: each robot may still serve a table first)
@@ -110,10 +111,10 @@ class Traffic:
                 time.sleep(2.0)
 
     def tick(self):
-        free = getattr(self.fleet, 'free_waiting', None)
+        free = getattr(self.fleet, 'free_pickup', None)
         if free:
             for n in self.fleet.nodes.values():
-                n.set_waiting_free(free(n))
+                n.set_pickup_free(free(n))
         if self.episode:
             self.advance()
             return
@@ -320,6 +321,8 @@ class Traffic:
         px = x.map_pose()
         if px is None:
             return True
+        if not self.active(x):
+            return True               # parked for good (tour over, e.g. in a pickup zone): waiting gains nothing
         if np.min(np.linalg.norm(P - np.array(px[:2]), axis=1)) < CLEAR_D:
             return False
         if self.active(x):

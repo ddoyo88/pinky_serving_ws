@@ -191,7 +191,7 @@ class RobotNode(Node):
         self.hold_pub = self.create_publisher(String, 'traffic/hold', QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.hold_pub.publish(String(data=''))
-        self.waiting_pub = self.create_publisher(String, 'traffic/waiting_free', QoSProfile(
+        self.pickup_pub = self.create_publisher(String, 'traffic/pickup_free', QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.traffic = None             # this robot's part in a give-way episode (set by the traffic manager)
         self.route = []                 # serve_tour: current goal + every later stop (traffic/route, latched)
@@ -377,12 +377,12 @@ class RobotNode(Node):
         handle.cancel_goal_async()
         self.note('명령: 이동 취소')
 
-    def set_waiting_free(self, names):
-        """Tell serve_tour which waiting zones it may park in (traffic/waiting_free, JSON list, latched)."""
+    def set_pickup_free(self, names):
+        """Tell serve_tour which pickup zones it may park in (traffic/pickup_free, JSON list, latched)."""
         data = json.dumps(sorted(names))
-        if data != getattr(self, '_waiting_free', None):
-            self._waiting_free = data
-            self.waiting_pub.publish(String(data=data))
+        if data != getattr(self, '_pickup_free', None):
+            self._pickup_free = data
+            self.pickup_pub.publish(String(data=data))
 
     def set_hold(self, value):
         self.hold = value
@@ -998,7 +998,6 @@ class RobotNode(Node):
             return {
                 'id': self.robot['id'], 'name': self.robot['name'], 'color': self.robot.get('color'),
                 'domain_id': self.robot['domain_id'], 'namespace': self.get_namespace(),
-                'waiting': self.robot.get('waiting'),
                 'traffic': self.traffic and {k: v for k, v in self.traffic.items() if not k.startswith('_')},
                 'alive': alive,
                 'busy': bool(self.trial and self.trial['state'] in ('running', 'settling')),

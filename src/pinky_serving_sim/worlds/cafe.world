@@ -105,14 +105,11 @@
     <model name="T5_serve_mark"><static>true</static><pose>0.8400 0.3890 0.0010 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1200 0.1550 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="zone_pickup"><static>true</static><pose>0.1315 0.6000 0.0005 0 0 0</pose>
-      <link name="link"><visual name="v"><geometry><box><size>0.2630 0.2660 0.0010</size></box></geometry><material><diffuse>0.20 0.55 0.95 0.60</diffuse><ambient>0.20 0.55 0.95 0.60</ambient></material></visual></link>
+    <model name="zone_pickup_1"><static>true</static><pose>0.1315 0.3700 0.0005 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.2630 0.2000 0.0010</size></box></geometry><material><diffuse>0.20 0.55 0.95 0.60</diffuse><ambient>0.20 0.55 0.95 0.60</ambient></material></visual></link>
     </model>
-    <model name="zone_waiting_1"><static>true</static><pose>0.1390 0.3000 0.0005 0 0 0</pose>
-      <link name="link"><visual name="v"><geometry><box><size>0.2480 0.2000 0.0010</size></box></geometry><material><diffuse>0.95 0.75 0.10 0.60</diffuse><ambient>0.95 0.75 0.10 0.60</ambient></material></visual></link>
-    </model>
-    <model name="zone_waiting_2"><static>true</static><pose>0.1390 0.9000 0.0005 0 0 0</pose>
-      <link name="link"><visual name="v"><geometry><box><size>0.2480 0.2000 0.0010</size></box></geometry><material><diffuse>0.95 0.75 0.10 0.60</diffuse><ambient>0.95 0.75 0.10 0.60</ambient></material></visual></link>
+    <model name="zone_pickup_2"><static>true</static><pose>0.1315 0.8300 0.0005 0 0 0</pose>
+      <link name="link"><visual name="v"><geometry><box><size>0.2630 0.2000 0.0010</size></box></geometry><material><diffuse>0.20 0.55 0.95 0.60</diffuse><ambient>0.20 0.55 0.95 0.60</ambient></material></visual></link>
     </model>
     <model name="zone_yield_mid"><static>true</static><pose>1.6133 0.6000 0.0003 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1540 0.4000 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>

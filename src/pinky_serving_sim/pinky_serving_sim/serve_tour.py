@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drive a serving tour with Nav2 and report how close each stop is (layout check).
 
-  ros2 run pinky_serving_sim serve_tour                      # pickup -> Tn -> loop exit, every table, then waiting
-  ros2 run pinky_serving_sim serve_tour --stops pickup serve_T2 waiting_1
+  ros2 run pinky_serving_sim serve_tour                      # from a pickup zone: Tn -> U-turn exit -> pickup, every table
+  ros2 run pinky_serving_sim serve_tour --stops serve_T2 pickup   # pickup = the free pickup zone on the side it comes out on
   ros2 run pinky_serving_sim serve_tour --no-exit ...        # skip the loop exit after serving stops
 
 Serving stops are reached by Nav2's shortest path (always entering the aisle heading +x). Afterwards the
@@ -40,7 +40,10 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
 TABLES = ['T1', 'T2', 'T3', 'T4', 'T5']
-DEFAULT = [s for t in TABLES for s in ('pickup', f'serve_{t}')]   # + --home at the end
+TURN_OUT = 0.20        # m east of a pickup pose: where a robot turns when it leaves / before it backs into a pickup zone.
+                       # Further east (the aisle west end, x ~0.50) leaves ~0 mm to the middle chairs when spinning;
+                       # here 54 mm, and the circle only sweeps that pickup zone itself (empty then).
+DEFAULT = [s for t in TABLES for s in (f'serve_{t}', 'pickup')]   # from a pickup zone: table, back to a free pickup zone
 
 
 def pose_msg(nav, p):
@@ -66,13 +69,13 @@ def path_msg(nav, pts):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--stops', nargs='+', default=None, help='default: every table with a pickup before it, then --home')
-    ap.add_argument('--home', default='waiting_1', help="this robot's waiting zone (waiting_1 / waiting_2), last stop of the default tour")
+    ap.add_argument('--stops', nargs='+', default=None, help='default: every table, back to a pickup zone after each')
+    ap.add_argument('--load', type=float, default=3.0, help='seconds parked in a pickup zone while the arm loads the tray')
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
     ap.add_argument('--no-exit', action='store_true', help='do not take the loop exit after serving')
     a = ap.parse_args()
     if a.stops is None:
-        a.stops = DEFAULT + [a.home]
+        a.stops = list(DEFAULT)
     data = yaml.safe_load((Path(get_package_share_directory('pinky_serving_sim')) / 'config' / 'poses.yaml')
                           .read_text())
     poses = data['poses']
@@ -86,8 +89,8 @@ def main():
     nav.create_subscription(String, 'traffic/hold', lambda m: hold.update(v=m.data), QoSProfile(
         depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
-    free_wait = {'v': None}           # waiting zones the dashboard says are free (None = not known: any)
-    nav.create_subscription(String, 'traffic/waiting_free', lambda m: free_wait.update(v=json.loads(m.data or '[]')),
+    free_wait = {'v': None}           # pickup zones the dashboard says are free (None = not known: any)
+    nav.create_subscription(String, 'traffic/pickup_free', lambda m: free_wait.update(v=json.loads(m.data or '[]')),
                             QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                                        durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
@@ -127,7 +130,7 @@ def main():
         """map points of the tour after leg k (goals and exit paths)"""
         out = []
         for _, kind, what in legs[k + 1:]:
-            if kind == 'goal' and what.startswith('waiting'):
+            if kind == 'goal' and what == 'pickup':
                 continue                      # chosen on arrival (whichever is free), not known yet
             if kind == 'goal':
                 out.append((poses[what]['x'], poses[what]['y']))
@@ -159,7 +162,38 @@ def main():
         return 'ok' if nav.getResult() == TaskResult.SUCCEEDED else 'failed'
 
     def go(name, clock):
+        r = leave_pickup(clock, poses[name])
+        if r != 'ok':
+            return r
         return go_pose(poses[name], clock)
+
+    def leave_pickup(clock, goal):
+        """Parked in a pickup zone (tray 20 mm from the wall): drive straight out first, TURN_OUT along the
+        aisle line (room to turn there). Turning in the zone swings the tray corner into the wall."""
+        me, end = where(), time.monotonic() + 3.0
+        while me is None and time.monotonic() < end:          # TF not received yet (tour just started)
+            rclpy.spin_once(nav, timeout_sec=0.05)
+            me = where()
+        home = {n: p for n, p in poses.items() if n.startswith('pickup_')}
+        if not me or not any(math.hypot(me[0] - p['x'], me[1] - p['y']) < 0.08 for p in home.values()):
+            return 'ok'
+        # a table on the other aisle: crossing over turns at that aisle's west end, which sweeps the pickup
+        # zone on that side (~20 mm) -> only when it is empty
+        mine = min(home, key=lambda n: math.hypot(me[0] - home[n]['x'], me[1] - home[n]['y']))
+        side = min(home, key=lambda n: abs(home[n]['y'] - goal['y']))
+        if side != mine:
+            t0, said = time.monotonic(), False
+            while free_wait['v'] is not None and side not in free_wait['v']:
+                if not said:
+                    print(f'  table on the {side} side: waiting until {side} is empty', flush=True)
+                    said = True
+                rclpy.spin_once(nav, timeout_sec=0.1)
+            clock.held += time.monotonic() - t0 if said else 0.0
+        p0 = home[mine]
+        out = p0['x'] + TURN_OUT
+        n = max(2, int((out - me[0]) / 0.02))
+        pts = [(me[0] + (out - me[0]) * i / n, me[1], 0.0) for i in range(n + 1)]
+        return follow(pts, clock, 'leave pickup')
 
     def go_pose(p, clock):
         while True:
@@ -278,25 +312,33 @@ def main():
 
     west = {n: poses[n] for n in ('loop_west_lo', 'loop_west_hi') if n in poses}
 
-    def pick_waiting():
-        """Waiting zones are not fixed per robot: the free one on the side the robot is on (the aisle it came
-        out of), else the other free one."""
-        zones = [n for n in poses if n.startswith('waiting_')]
-        free = [n for n in zones if free_wait['v'] is None or n in free_wait['v']] or zones
+    def pick_pickup():
+        """Pickup zones are not fixed per robot: the one on the side the robot comes out on (nearest in y).
+        Not the other one: getting there turns at this side's aisle end, which sweeps this side's zone
+        (~20 mm, a robot parked there is hit). If this side's zone is taken, wait until it is free."""
+        zones = [n for n in poses if n.startswith('pickup_')]
         me = where()
-        return min(free, key=lambda n: abs(poses[n]['y'] - me[1]) if me else 0)
+        mine = min(zones, key=lambda n: abs(poses[n]['y'] - me[1]) if me else 0)
+        t0, said = time.monotonic(), False
+        while free_wait['v'] is not None and mine not in free_wait['v']:
+            if not said:
+                print(f'  {mine} is taken: waiting until it is free', flush=True)
+                said = True
+            rclpy.spin_once(nav, timeout_sec=0.1)
+        if said:
+            print(f'  {mine} free after {time.monotonic() - t0:.1f}s', flush=True)
+        return mine
 
     def park(zone, clock):
-        """Into a waiting zone facing east (ready to leave): turn round at the west end of that zone's aisle,
+        """Into a pickup zone facing east (ready to leave, tray under the arm): turn round at the west end of that zone's aisle,
         then back in along an S-curve. There is no room to turn inside the zone (tray, wall)."""
         z = poses[zone]
         if not west:
             return go(zone, clock)
-        a = min(west.values(), key=lambda p: abs(p['y'] - z['y']))
-        r = go_pose({'x': a['x'], 'y': a['y'], 'yaw': 0.0}, clock)
+        r = go_pose({'x': z['x'] + TURN_OUT, 'y': z['y'], 'yaw': 0.0}, clock)   # turn round just east of the zone
         if r != 'ok':
             return r
-        me = where() or (a['x'], a['y'], 0.0)
+        me = where() or (z['x'] + TURN_OUT, z['y'], 0.0)
         n = max(4, int(math.hypot(me[0] - z['x'], me[1] - z['y']) / 0.02))
         pts = []
         for i in range(n + 1):
@@ -321,14 +363,18 @@ def main():
             legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
     for k, (label, kind, what) in enumerate(legs):
         clock = Clock()
-        if kind == 'goal' and what.startswith('waiting'):
-            what = pick_waiting()
+        if kind == 'goal' and what.startswith('pickup'):
+            if what == 'pickup':
+                what = pick_pickup()
             p = poses[what]
             label = what
             print(f'  parking in {what} (free: {free_wait["v"]})', flush=True)
             publish_route([(p['x'], p['y'])] + later_points(k))
             r = park(what, clock)
             gave = clock.held
+            if r == 'ok' and k + 1 < len(legs) and a.load > 0:
+                print(f'  loading at {what} ({a.load:.0f}s, arm)', flush=True)   # the arm puts the drink on the tray
+                time.sleep(a.load)
         elif kind == 'goal':
             p = poses[what]
             publish_route([(p['x'], p['y'])] + later_points(k))

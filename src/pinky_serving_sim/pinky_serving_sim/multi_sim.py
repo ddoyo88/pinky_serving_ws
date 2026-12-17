@@ -342,7 +342,7 @@ def load_robots(path):
     poses = yaml.safe_load((PKG / 'config' / 'poses.yaml').read_text())['poses']
     out = []
     for r in robots:
-        p = poses[r.get('start_pose', 'waiting_1')]
+        p = poses[r.get('start_pose', 'pickup_1')]
         out.append(dict(r, prefix=r['id'] + '_', spawn=(p['x'], p['y'], 0.0)))   # always facing +x (like cafe_sim)
     return out
 

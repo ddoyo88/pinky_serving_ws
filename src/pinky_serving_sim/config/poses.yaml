@@ -72,17 +72,13 @@ poses:
     x: 1.275
     y: 0.727
     yaw: 3.142
-  waiting_1:
-    x: 0.218
-    y: 0.3
-    yaw: 0.0
-  waiting_2:
-    x: 0.218
-    y: 0.9
-    yaw: 0.0
-  pickup:
+  pickup_1:
     x: 0.22
-    y: 0.6
+    y: 0.37
+    yaw: 0.0
+  pickup_2:
+    x: 0.22
+    y: 0.83
     yaw: 0.0
 exits:
   serve_T1:
