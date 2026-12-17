@@ -20,7 +20,7 @@ HI, LO = _P['loop_west_hi']['y'], _P['loop_west_lo']['y']          # top / botto
 WEST = _P['loop_west_hi']['x']                       # west end of the loop exit
 W1 = (_P['pickup_1']['x'], _P['pickup_1']['y'])
 W2 = (_P['pickup_2']['x'], _P['pickup_2']['y'])
-T2 = (_P['serve_T2']['x'], _P['serve_T2']['y'])
+T2 = (_P['serve_T4']['x'], _P['serve_T4']['y'])   # the east table of the top row (T4)
 
 
 class FakeNode:

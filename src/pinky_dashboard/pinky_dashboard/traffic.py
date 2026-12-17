@@ -9,7 +9,7 @@ Where they would meet decides what happens:
 
   In a one-robot section (poses.yaml `lanes`: the aisles and the east passage) — their plans run along
   each other there in opposite directions:
-  1. The robot further inside — nearer the corner pocket by T2 or T4 (poses.yaml `yield`) — gives way:
+  1. The robot further inside — nearer the give-way pocket by the east wall (poses.yaml `yield`) — gives way:
      its goal is cancelled and it drives into that pocket (Nav2, forwards). serve_tour sees the hold
      (topic traffic/hold) and pauses its tour instead of failing the stop.
   2. The other robot, if it is near that pocket's entry, waits in place until the first one is in.

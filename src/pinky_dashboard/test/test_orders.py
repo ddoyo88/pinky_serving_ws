@@ -17,10 +17,10 @@ def idle(at):
 
 
 def test_sides_follow_the_aisles():
-    # lower aisle (T3, T4 face up; T5 is served from below) -> U-turn -> leave by the upper aisle
-    for t in ('T3', 'T4', 'T5'):
+    # lower aisle (T3, T5 face up; T2 is served from below) -> U-turn -> leave by the upper aisle
+    for t in ('T2', 'T3', 'T5'):
         assert SIDES[t] == (LO, HI)
-    for t in ('T1', 'T2'):
+    for t in ('T1', 'T4'):
         assert SIDES[t] == (HI, LO)
 
 
@@ -36,7 +36,7 @@ def test_two_orders_one_per_side_swap():
 
 
 def test_two_orders_same_side_one_at_a_time():
-    acts = plan([{'id': 1, 'table': 'T3'}, {'id': 2, 'table': 'T4'}], {'a': idle(LO), 'b': idle(HI)}, SIDES)
+    acts = plan([{'id': 1, 'table': 'T3'}, {'id': 2, 'table': 'T5'}], {'a': idle(LO), 'b': idle(HI)}, SIDES)
     assert ('serve', 'a', 1, HI) in acts and ('move', 'b', LO) in acts
     assert not any(x[0] == 'serve' and x[2] == 2 for x in acts)
 

@@ -483,7 +483,7 @@ const cmdSel = {};               // robot -> tables in the order they were picke
 const cmdSpeed = {};             // robot -> 'slow' | 'normal'
 const SPEEDS = { slow: [0.06, 0.5], normal: [0.12, 1.0] };     // m/s, rad/s (server caps 0.15 / 1.2)
 let cmdSig = '';
-function tableNames() { return MAP ? MAP.tables.map((t) => t.name).sort() : ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']; }
+function tableNames() { return MAP ? MAP.tables.map((t) => t.name).sort() : ['T1', 'T2', 'T3', 'T4', 'T5']; }
 function cmdStops(r) {      // the tour ends in the free pickup zone on the side it comes out on
   return (cmdSel[r.id] || []).map((t) => 'serve_' + t).concat(['pickup']);
 }
