@@ -110,15 +110,23 @@ def plan(queue, robots, table_sides):
 class Orders:
     def __init__(self, fleet):
         self.fleet = fleet
-        info = fleet.map['info'] if fleet.map else {}
-        self.sides = sides(info)
-        self.poses = info.get('poses', {})
+        self.stamp = None
+        self.sides, self.poses = {}, {}
+        self.refresh()
         self.auto = True
         self.orders = []                 # every order, oldest first
         self.trips = {}                  # robot -> {'order': id or None, 'returning': zone, 'started': t}
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
         threading.Thread(target=self.loop, daemon=True, name='orders').start()
+
+    def refresh(self):
+        """Tables / pickup zones from the current map (again after `generate`: names or zones may change)."""
+        stamp = getattr(self.fleet, 'map_stamp', None)
+        if self.stamp is not None and stamp == self.stamp:
+            return
+        info = self.fleet.map['info'] if self.fleet.map else {}
+        self.sides, self.poses, self.stamp = sides(info), info.get('poses', {}), stamp or 0
 
     # ------------------------------------------------------------------ API
     def add(self, table):
@@ -180,6 +188,7 @@ class Orders:
         return None
 
     def tick(self):
+        self.refresh()
         procs = self.fleet.procs
         # finished trips
         for rid, trip in list(self.trips.items()):
