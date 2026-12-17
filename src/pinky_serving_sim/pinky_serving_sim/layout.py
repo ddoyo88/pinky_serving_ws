@@ -146,6 +146,9 @@ def loop_routes(out, c, table_x, chair_out):
                  for b in out.boxes if b.collide and not b.name.startswith('wall_')]
     if c['loop'].get('yield_middle'):
         px = mid_east + pad + hw + 0.005
+        mirror = c['loop'].get('yield_mirror')
+        if mirror:   # mirrored about the x of the named tables' centre line: waits by the wall, others pass inside
+            px = 2 * sum(out.tables[t][0] for t in mirror) / len(mirror) - px
         py = mid + (rear - front) / 2
         rect = (px - hw, py - rear, px + hw, py + front)
         name = 'yield_mid'
@@ -157,7 +160,8 @@ def loop_routes(out, c, table_x, chair_out):
         out.boxes.append(Box(f'zone_{name}', (px, (rect[1] + rect[3]) / 2, 0.0003), (2 * hw, rect[3] - rect[1], 0.0006),
                              (0.55, 0.55, 0.55), collide=False, alpha=0.35))
         obstacles.append(rect)
-        mid_east = rect[2]
+        if not mirror:
+            mid_east = rect[2]
 
     def clearance(x, y):
         """distance from a turning centre to the nearest obstacle / wall, minus turn radius + padding"""

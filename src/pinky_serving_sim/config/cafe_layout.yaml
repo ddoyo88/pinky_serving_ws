@@ -35,7 +35,8 @@ tables:
 # 출구 끝점 x: 대기존 오른쪽 끝 + 회전 반경 + 패딩 → 거기서 돌아도 대기존에 서 있는 로봇을 안 침
 loop:
   costmap_padding: 30        # Nav2 footprint_padding (params/cafe_nav2_params.yaml)
-  yield_middle: T6 자리      # 양보 자리 1곳: 가운데 줄 T5 오른쪽(예전 T6 자리), 아래 통로에서 위를 보고 들어가고 후진해 나옴
+  yield_middle: 벽 쪽       # 양보 자리 1곳: 가운데 줄, 아래 통로에서 위를 보고 들어가고 후진해 나옴
+  yield_mirror: [T2, T4]    # T5 바로 오른쪽 자리를 T2 · T4 중심선(x) 기준으로 대칭 → 벽 쪽에서 기다리고, 지나가는 로봇은 안쪽(T5 쪽)으로
 
 # 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
 # 픽업존은 왼쪽 벽 가운데(y 600) 하나, 대기존은 로봇마다 하나씩 픽업존 위·아래로 대칭(중심 y 600 ± 300).

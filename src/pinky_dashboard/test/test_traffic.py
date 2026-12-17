@@ -135,16 +135,17 @@ def test_crossing_at_aisle_mouth_is_open_side():
 
 
 def test_robot_turning_at_corner_with_next_stop_west_meets_robot_in_aisle():
-    # this run: 서빙 1 turning at the top-right corner, its Nav2 plan nearly done, the tour continues west
-    # along the top aisle; 서빙 2 just served T2 and heads east -> passage meeting, 서빙 2 (nearer the pocket entry) takes yield_mid
+    # 서빙 1 turning at the top-right corner, its Nav2 plan nearly done, the tour continues west along the
+    # top aisle; 서빙 2 comes east along the top aisle towards T2 -> head-on in the aisle. The pocket is by the
+    # wall (east of the corner), so 서빙 1 (nearer its entry) waits there and 서빙 2 passes on the inside
     t = chooser()
     a = FakeNode((CX + 0.08, HI + 0.12, -2.1), (CX, HI))          # plan: last few cm to the corner
     a.route_rest = FakeNode((CX, HI, math.pi), (WEST, HI)).plan
     a.plan = a.plan + a.route_rest
-    b = FakeNode((T2[0] - 0.2, T2[1], 0.0), (CX, T2[1]))           # just left the T2 stop, heading east
+    b = FakeNode((CX - 0.4, HI, 0.0), (T2[0], HI))                 # heading east to serve T2
     hit = t.conflict(a, b)
     assert hit and hit['lane'] == 'aisle_hi'
-    assert t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])[:2] == (False, 'yield_mid')
+    assert t.choose(a.map_pose(), b.map_pose(), hit['at'], hit['lane'])[:2] == (True, 'yield_mid')
 
 
 def test_dashboard_map_carries_traffic_data():

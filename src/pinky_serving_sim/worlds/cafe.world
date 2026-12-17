@@ -114,7 +114,7 @@
     <model name="zone_waiting_2"><static>true</static><pose>0.1390 0.9000 0.0005 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.2480 0.2000 0.0010</size></box></geometry><material><diffuse>0.95 0.75 0.10 0.60</diffuse><ambient>0.95 0.75 0.10 0.60</ambient></material></visual></link>
     </model>
-    <model name="zone_yield_mid"><static>true</static><pose>1.1695 0.6000 0.0003 0 0 0</pose>
+    <model name="zone_yield_mid"><static>true</static><pose>1.6505 0.6000 0.0003 0 0 0</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.1540 0.2420 0.0006</size></box></geometry><material><diffuse>0.55 0.55 0.55 0.35</diffuse><ambient>0.55 0.55 0.55 0.35</ambient></material></visual></link>
     </model>
     <model name="doosan_base"><static>true</static><pose>-0.1350 0.6000 0.0600 0 0 0</pose>

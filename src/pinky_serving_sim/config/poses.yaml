@@ -28,16 +28,16 @@ poses:
     y: 0.389
     yaw: 0.0
   yield_mid:
-    x: 1.169
+    x: 1.65
     y: 0.679
     yaw: 1.571
   loop_east_lo:
-    x: 1.523
-    y: 0.491
+    x: 1.311
+    y: 0.479
     yaw: 1.571
   loop_east_hi:
-    x: 1.523
-    y: 0.6
+    x: 1.311
+    y: 0.709
     yaw: -1.571
   loop_west_lo:
     x: 0.507
@@ -60,12 +60,12 @@ poses:
     y: 0.389
     yaw: 0.0
   loop_corner_lo:
-    x: 1.523
-    y: 0.491
+    x: 1.311
+    y: 0.479
     yaw: 3.142
   loop_corner_hi:
-    x: 1.523
-    y: 0.6
+    x: 1.311
+    y: 0.709
     yaw: 3.142
   waiting_1:
     x: 0.218
@@ -105,16 +105,16 @@ routes:
   - loop_west_hi
 yield:
   yield_mid:
-    table: T6 자리
+    table: 벽 쪽
     entry:
-    - 1.169
+    - 1.65
     - 0.37
     back: 0.309
-    margin: 0.005
+    margin: 0.486
     rect:
-    - 1.093
+    - 1.573
     - 0.479
-    - 1.246
+    - 1.727
     - 0.721
 furniture:
 - name: T1_table
@@ -304,7 +304,7 @@ lanes:
   - 1.8
   - 0.987
   passage:
-  - 1.246
+  - 1.058
   - 0.37
   - 1.8
   - 0.83
