@@ -49,6 +49,7 @@ AWAY = 0.05           # m: the passer has turned off / moved this much further a
                       # heading back) = the yielder goes too, following at a distance (no waiting for a clear path:
                       # the collision monitor keeps the gap)
 AWAY_SAFE = 0.30      # m: ...but only if the two are at least this far apart (footprints ~0.25 m long)
+THROUGH = 0.25        # m: a route this close to a robot's position runs through it (footprint ~0.25 m long)
 KIND_LABEL = {'head-on': '정면', 'crossing': '교차', 'standing': '서 있는 로봇'}
 NEAR_POCKET = 0.12    # m: the paused robot goes on once the yielder is this close to the pocket pose
 COOLDOWN = 6.0
@@ -75,6 +76,7 @@ class Traffic:
         self.spots = info.get('yield', {})
         self.poses = info.get('poses', {})
         self.lanes = info.get('lanes', {})
+        self.exits = info.get('exits', {})
         self.enabled = bool(self.spots)
         self.episode = None
         self.cool_until = 0.0
@@ -121,14 +123,27 @@ class Traffic:
         if free:
             for n in self.fleet.nodes.values():
                 n.set_pickup_free(free(n))
+        nodes = list(self.fleet.nodes.values())
+        e = self.episode
+        if e and e['mode'] == 'wait' and self.enabled:    # the one it waited for is leaving now, same aisle
+            pair = self.stack_pair(e['y'], e['x']) or self.stack_pair(e['x'], e['y'])
+            if pair:
+                for n in (e['y'], e['x']):
+                    n.traffic = None      # holds are replaced by begin_stack (no '' in between: it would let go)
+                self.episode = None
+                self.begin_stack(*pair)
+                return
         if self.episode:
             self.advance()
             return
         if not self.enabled or time.time() < self.cool_until:
             return
-        nodes = list(self.fleet.nodes.values())
         for i, a in enumerate(nodes):
             for b in nodes[i + 1:]:
+                pair = self.stack_pair(a, b) or self.stack_pair(b, a)
+                if pair:
+                    self.begin_stack(*pair)
+                    return
                 hit = self.conflict(a, b)
                 if hit and self.begin(a, b, hit):
                     return
@@ -168,7 +183,81 @@ class Traffic:
             return None
         return {'kind': 'standing', 'at': (float(A[k + 1][0]), float(A[k + 1][1])), 'lane': self.lane_at(pb)}
 
+    def still(self, node):
+        """Has a route but has not set off yet (e.g. the drink was just taken, the exit starts in a moment)."""
+        v, w = getattr(node, 'odom_twist', (0.0, 0.0))
+        return self.active(node) and node.nav['state'] != 'navigating' and abs(v) < 0.01 and abs(w) < 0.05
+
+    def passes(self, node, pose):
+        """Its route runs (almost) through that position: it cannot go before the robot there has left."""
+        p = node.map_pose()
+        P = np.array(self.plan_of(node, p, AHEAD) or [])
+        return len(P) > 1 and float(np.min(np.linalg.norm(P[1:] - np.array(pose[:2]), axis=1))) < THROUGH
+
+    def stack_pair(self, w, e):
+        """Both about to leave a table, each in the other's way (at the tables at the east end, a U-turn passes
+        the robot standing at the other table by ~2 cm, and in one aisle the deeper one backs through the other):
+        neither can simply go first, see begin_stack. Returns (w, e) or None: w backs out first and waits, e takes
+        the outer lane into its pocket. In one aisle e is the deeper (further east) one."""
+        pw, pe = w.map_pose(), e.map_pose()
+        if not (pw and pe) or not (self.still(w) and self.still(e)):
+            return None
+        lw, le = self.lane_at(pw), self.lane_at(pe)
+        if not lw or not le or 'passage' in (lw, le):
+            return None
+        if lw == le and pe[0] < pw[0]:
+            return None               # same aisle: the deeper one has to be e
+        if not getattr(e, 'route_pocket', '') or not self.backs_outer(pe):
+            return None
+
+        def near(node, p, other):
+            P = np.array(self.plan_of(node, p, AHEAD) or [])
+            return len(P) > 1 and float(np.min(np.linalg.norm(P[1:] - np.array(other[:2]), axis=1))) < CONFLICT_D
+        if not (near(w, pw, pe) and near(e, pe, pw)):
+            return None
+        return w, e
+
+    def backs_outer(self, pose):
+        """At a serving stop whose exit can take the outer lane after a short back-up (T4 / T5, the deep ones)."""
+        for stop, ex in (getattr(self, 'exits', None) or {}).items():
+            p = self.poses.get(stop)
+            if p and (ex.get('back_outer') or 0) > 0 and math.hypot(pose[0] - p['x'], pose[1] - p['y']) < 0.10:
+                return True
+        return False
+
+    def begin_stack(self, w, e):
+        """Same-aisle exit: (1) w backs its usual way out and waits ('backwait'), (2) then e backs the short way
+        and takes the outer lane into its pocket, (3) w does its U-turn, (4) e comes out once w is away."""
+        now = time.time()
+        spot = e.route_pocket
+        table = self.spots.get(spot, {}).get('table')
+        w.traffic = {'role': 'pause', 'with': e.robot['name'], 'since': now, '_resume': self.saved_goal(w)}
+        e.traffic = {'role': 'yield', 'mode': 'pocket', 'phase': 'after_back', 'spot': spot, 'table': table,
+                     'with': w.robot['name'], 'since': now, '_path': self.plan_of(e, e.map_pose()),
+                     '_resume': self.saved_goal(e), 'self_drive': True, '_w0': w.map_pose()[0], '_moved': False}
+        self.episode = {'y': e, 'x': w, 'mode': 'stack', 'spot': spot, 'start': now}
+        self.event(f'{w.robot["name"]} · {e.robot["name"]} 같은 통로에서 같이 나감 → {w.robot["name"]} 먼저 뒤로 빠짐, '
+                   f'{e.robot["name"]}은(는) 바깥 길로 양보 자리({table})에 들어갔다가 따라 나감', (w, e))
+        w.set_hold('backwait')
+        e.set_hold('wait')
+        return True
+
+    def start_order(self, a, b):
+        """Two robots about to set off whose routes overlap (both drinks taken at once in the same aisle):
+        the one whose route runs through the other's spot waits, the other goes first. E.g. T1 · T4 in the upper
+        aisle: T4 backs out through T1's spot, T1's U-turn passes T4 -> T1 goes, T4 waits."""
+        pa, pb = a.map_pose(), b.map_pose()
+        if not (pa and pb) or not (self.still(a) and self.still(b)):
+            return None                   # one already under way: the usual head-on / crossing rules
+        for m, other, po in ((a, b, pb), (b, a, pa)):
+            if self.passes(m, po) and not self.passes(other, m.map_pose()):
+                return {'kind': 'standing', 'at': (po[0], po[1]), 'lane': self.lane_at(po), 'b_moves': m is b}
+        return None
+
     def conflict(self, a, b):
+        hit = self.start_order(a, b)
+        if hit:
+            return hit
         hit = self.blocked_by(a, b)
         if hit:
             return hit
@@ -403,6 +492,17 @@ class Traffic:
         y, x = e['y'], e['x']
         t = y.traffic
         elapsed = time.time() - t['since']
+        if t['phase'] == 'after_back':                    # stack: e goes once w has backed out of its way
+            pw = x.map_pose()
+            v = abs(getattr(x, 'odom_twist', (0.0, 0.0))[0])
+            if pw and pw[0] <= t['_w0'] - 0.10:
+                t['_moved'] = True
+            if (t['_moved'] and v < 0.005) or elapsed > 25.0:
+                t['phase'] = 'to_pocket'
+                t['since'] = time.time()
+                y.set_hold(f"yield:{t['spot']}")
+                self.event(f'{x.robot["name"]} 뒤로 빠짐 → {y.robot["name"]} 바깥 길로', (y,))
+            return
         if t['phase'] == 'to_pocket':
             state = y.nav['state']
             arrived = state == 'succeeded' and y.nav_target == t['spot']

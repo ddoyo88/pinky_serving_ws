@@ -15,7 +15,8 @@ The dashboard only keeps the two from blocking each other: a robot coming back t
 parked in (waiting_zone) gets it freed by moving the parked one to the other zone, when that one is free.
 It also keeps a record of every trip (table, times, taken or timed out).
 """
-import math
+import json
+import os
 import threading
 import time
 
@@ -50,6 +51,28 @@ def sides(info):
     return out
 
 
+def stats(trips, robots=()):
+    """서빙 통계 from finished trips: overall, per table, per robot, today."""
+    def summary(ts):
+        done = [t for t in ts if t.get('result') == 'done']
+        avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None  # noqa: E731
+        span = lambda t, a, b: t[b] - t[a] if t.get(a) and t.get(b) else None  # noqa: E731
+        go = [x for x in (span(t, 'start', 'arrive') for t in done) if x is not None]
+        wait = [x for x in (span(t, 'arrive', 'leave') for t in done) if x is not None]
+        back = [x for x in (span(t, 'leave', 'end') for t in done) if x is not None]
+        total = [x for x in (span(t, 'start', 'end') for t in done) if x is not None]
+        taken = [t for t in done if t.get('taken') is not None]
+        return {'trips': len(ts), 'done': len(done), 'failed': len(ts) - len(done),
+                'avg_go': avg(go), 'avg_wait': avg(wait), 'avg_back': avg(back), 'avg_total': avg(total),
+                'taken_rate': round(sum(1 for t in taken if t['taken']) / len(taken), 2) if taken else None}
+    day = time.strftime('%Y-%m-%d')
+    today = [t for t in trips if t.get('start') and time.strftime('%Y-%m-%d', time.localtime(t['start'])) == day]
+    tables = sorted({t.get('table') for t in trips if t.get('table')})
+    return {'all': summary(trips), 'today': summary(today),
+            'tables': {tb: summary([t for t in trips if t.get('table') == tb]) for tb in tables},
+            'robots': {r: summary([t for t in trips if t.get('robot') == r]) for r in robots}}
+
+
 def moves(robots, zones):
     """robots: {id: {'state': ..., 'zone': ...}} (service/state). Returns [(id, zone)]: parked robots to move
     so that a robot waiting for its pickup zone (waiting_zone) can come in. Only to a zone nobody holds."""
@@ -80,8 +103,26 @@ class Service:
         self.last = {}                  # robot -> last service/state seen (by its 't')
         self.sent = {}                  # robot -> time of the last move request
         self.lock = threading.Lock()
+        self.file = os.path.join(getattr(fleet, 'data_dir', '.'), 'service_trips.jsonl')   # every finished trip
+        self.history = self.load()
         self.refresh()
         threading.Thread(target=self.loop, daemon=True, name='service').start()
+
+    def load(self):
+        try:
+            with open(self.file) as f:
+                return [json.loads(line) for line in f if line.strip()]
+        except (OSError, ValueError):
+            return []
+
+    def save(self, trip):
+        self.history.append(dict(trip))
+        try:
+            os.makedirs(os.path.dirname(self.file), exist_ok=True)
+            with open(self.file, 'a') as f:
+                f.write(json.dumps(trip, ensure_ascii=False) + '\n')
+        except OSError as error:
+            print(f'[pinky_dashboard] 서빙 기록 저장 실패: {error}')
 
     def refresh(self):
         stamp = getattr(self.fleet, 'map_stamp', None)
@@ -147,7 +188,8 @@ class Service:
                       for rid in self.fleet.order}
             return {'robots': robots, 'tables': sorted(self.sides),
                     'sides': {t: [{'side': s, 'return': r, 'stop': st} for s, r, st in o] for t, o in self.sides.items()},
-                    'trips': [dict(t) for t in self.trips[-KEEP:]]}
+                    'trips': [dict(t) for t in self.trips[-KEEP:]],
+                    'stats': stats(self.history, self.fleet.order)}
 
     # ------------------------------------------------------------------ loop
     def loop(self):
@@ -176,13 +218,15 @@ class Service:
             return
         elif s == 'at_table':
             trip['arrive'] = trip['arrive'] or now
-        elif s == 'returning':
-            trip['leave'] = trip['leave'] or now
+        elif s == 'returning':           # carries arrived / left too: a short at_table may fall between two ticks
+            trip['arrive'] = trip['arrive'] or st.get('arrived')
+            trip['leave'] = trip['leave'] or st.get('left') or now
             if st.get('taken') is not None:
                 trip['taken'] = bool(st['taken'])
         elif s in ('idle', 'failed'):
             trip.update(end=now, result='done' if s == 'idle' else 'failed', note=st.get('note', ''))
             del self.open[rid]
+            self.save(trip)
 
     def tick(self):
         self.refresh()
@@ -193,7 +237,9 @@ class Service:
                 self.last[rid] = st.get('t')
                 self.record(rid, st)
             if not st and rid in self.open:          # serve_tour stopped mid-trip
-                self.open.pop(rid).update(end=time.time(), result='failed', note='서빙 운영 정지')
+                trip = self.open.pop(rid)
+                trip.update(end=time.time(), result='failed', note='서빙 운영 정지')
+                self.save(trip)
             robots[rid] = st
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
         if len(crossing) > 1 and time.time() - self.sent.get('deadlock', 0) > 30:

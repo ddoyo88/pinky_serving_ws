@@ -41,6 +41,14 @@
 
   <!-- ============================== 준비 중 페이지 -->
   <section class="page" id="page-launch" hidden>
+    <div class="card start-card" id="st-card">
+      <h2>한 번에 시작 <span class="tag" id="st-tag"></span>
+        <button class="primary" id="st-sim" style="margin-left:auto">시뮬로 시작</button>
+        <button id="st-real">실물로 시작</button>
+        <button class="ghost" id="st-stop">모두 정지</button></h2>
+      <div class="st-steps" id="st-steps"></div>
+      <div class="guide small">시뮬(또는 두 로봇의 실물 bringup) → 두 대 Nav2 (AMCL 위치가 나올 때까지) → 두 대 서빙 운영(픽업존에서 음료 기다림)을 차례로 켭니다. 이미 켜진 것은 건너뜀. 끝나면 명령 탭에서 음료를 올리면 됩니다.</div>
+    </div>
     <div class="launch-bar">
       <button class="primary" id="ln-sim-all">두 대 시뮬 시작</button>
       <button id="ln-nav-all">두 대 Nav2 시작</button>
@@ -86,6 +94,8 @@
       <h3 class="small" style="margin:12px 0 4px;display:flex;align-items:center">서빙 기록 <span class="muted small" id="svc-sum" style="margin-left:8px"></span>
         <button class="ghost tiny" id="svc-clear" style="margin-left:auto">기록 지우기</button></h3>
       <table class="tbl" id="svc-table"></table>
+      <h3 class="small" style="margin:14px 0 4px">서빙 통계 <span class="muted small">(완료한 서빙 기준 평균 · 대시보드를 다시 켜도 남음)</span></h3>
+      <table class="tbl" id="svc-stats"></table>
     </div>
     <div class="grid g2" id="cmd-robots"></div>
     <div class="guide small">서빙 지시: 테이블을 누른 순서대로 들르고 끝나면 통로에서 나온 쪽의 빈 픽업존(팔 아래)으로 후진 주차합니다 (실행 탭의 서빙 투어와 같음, Nav2가 먼저 떠 있어야 함).

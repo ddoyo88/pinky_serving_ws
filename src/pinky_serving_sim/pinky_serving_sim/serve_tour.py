@@ -132,13 +132,15 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
         said = False
         while free_wait['v'] is not None and z not in free_wait['v']:
             if not said:
-                say('waiting_zone', zone=z)
+                say('waiting_zone', zone=z, table=trip.get('table'))
                 said = True
             spin(0.1)
-        if said:
-            say('returning', zone=z)
+        for _ in range(3):                                # the dashboard counts the claim in the next tick
+            spin(0.05)
+        say('returning', zone=z, claim=z, table=trip.get('table'))   # claim it: the other robot waits for it
 
     before_then['f'] = wait_zone_free
+    trip = {}
     for _ in range(50):                                   # TF may not be there yet right after start
         if where():
             break
@@ -156,7 +158,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
         mv = new('service/move')
         if mv and mv.get('zone') in poses:
             idle_zone['failed'] = False
-            say('moving', zone=mv['zone'])
+            say('moving', zone=mv['zone'], claim=mv['zone'])
             clock = Clock0()
             r = leave_pickup(clock, poses[mv['zone']])
             r = park(mv['zone'], clock) if r == 'ok' else r
@@ -168,6 +170,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             continue
         idle_zone['failed'] = False
         table = str(msg.get('table', ''))
+        trip['table'] = table
         stops = [st for st, t in serves.items() if t == table and st in poses]
         if not stops:
             say('idle', zone=my_zone(), note=f'unknown table {table!r}')
@@ -189,7 +192,8 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             say('failed', table=table, note='could not reach the table')
             continue
         publish_route([])                                 # standing: the dashboard treats it as an obstacle now
-        deadline = time.time() + a.pickup_wait
+        arrived = time.time()
+        deadline = arrived + a.pickup_wait
         say('at_table', table=table, until=deadline)
         new('tray/taken')                                 # only a pickup after arriving counts
         taken = False
@@ -198,7 +202,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             if new('tray/taken') is not None:
                 taken = True
                 break
-        say('returning', table=table, taken=taken)
+        say('returning', table=table, taken=taken, arrived=arrived, left=time.time())
         r, _ = exit_leg(exits[stop], 0, clock) if stop in exits else ('ok', 0.0)
         if r != 'ok':
             idle_zone['failed'] = True
@@ -355,13 +359,17 @@ def main():
 
     def turn_to(yaw, clock):
         """Spin on the spot to `yaw` (Nav2 Spin, collision-checked)."""
-        me = where()
-        if not me:
-            return 'failed'
-        d = math.atan2(math.sin(yaw - me[2]), math.cos(yaw - me[2]))
-        if abs(d) < 0.05:
-            return 'ok'
-        return run(lambda: nav.spin(spin_dist=d, time_allowance=30), clock)
+        while True:                                       # a traffic hold: wait, then spin the rest
+            clock.held += wait_release()
+            me = where()
+            if not me:
+                return 'failed'
+            d = math.atan2(math.sin(yaw - me[2]), math.cos(yaw - me[2]))
+            if abs(d) < 0.05:
+                return 'ok'
+            r = run(lambda: nav.spin(spin_dist=d, time_allowance=30), clock)
+            if r != 'held':
+                return r
 
     def cross(x, y0, y1, clock):
         """From one aisle line to the other along x (the turn point east of the pickup zones), as straight
@@ -419,15 +427,29 @@ def main():
         me = where()
         lead = [(me[0], me[1])] if me else []
         publish_route(lead + [(p[0], p[1]) for p in e['inner']] + then_pts, pocket)
-        decide = time.monotonic() + 0.6                   # the dashboard sees the route (traffic ticks 0.25 s)...
+        decide = time.monotonic() + 1.0                   # the dashboard sees the route (traffic ticks 0.25 s)...
         while time.monotonic() < decide:
             rclpy.spin_once(nav, timeout_sec=0.05)
-        if hold['v'] == 'wait':                           # ...and may say wait: the back-up is not interruptible
-            clock.held += wait_release()
+        t0 = time.monotonic()
+        while hold['v'] == 'wait':                        # ...and may say wait: the back-up is not interruptible
+            rclpy.spin_once(nav, timeout_sec=0.1)         # (a 'yield:' may follow: then the outer lane)
+        clock.held += time.monotonic() - t0
+        backed = False
+        if hold['v'] == 'backwait':                       # two robots in this aisle: back out of the way, then wait
+            print('  backing out of the way, then waiting', flush=True)
+            r = back(e['back'], e['line_y'], clock)
+            if r != 'ok':
+                return r, 0.0
+            t0 = time.monotonic()
+            while hold['v'] == 'backwait':
+                rclpy.spin_once(nav, timeout_sec=0.1)
+            clock.held += time.monotonic() - t0
+            backed = True
         yielding = hold['v'].startswith('yield')
-        r = back(e['back_outer'] if yielding else e['back'], e['line_y'], clock)
-        if r != 'ok':
-            return r, 0.0
+        if not backed:
+            r = back(e['back_outer'] if yielding else e['back'], e['line_y'], clock)
+            if r != 'ok':
+                return r, 0.0
         yielding = yielding or hold['v'].startswith('yield')
         settle = time.monotonic() + 1.0                   # let the local costmap catch up after backing up
         while time.monotonic() < settle:
@@ -482,7 +504,19 @@ def main():
                      math.atan2(arc[0][1] - me[1], arc[0][0] - me[0])) for i in range(16)]
             print(f'  giving way in {pocket} (outer lane)', flush=True)
             publish_route([(p[0], p[1]) for p in lead + arc])
-            r = run(lambda: nav.followPath(path_msg(nav, lead + arc), controller_id='UTurn'), clock, interruptible=False)
+            way = lead + arc
+            for attempt in range(3):
+                t_start = time.monotonic()
+                r = run(lambda: nav.followPath(path_msg(nav, way), controller_id='UTurn'), clock, interruptible=False)
+                if r == 'ok' or time.monotonic() - t_start > 3.0:
+                    break
+                print('  outer lane refused at once (costmap settling) — retrying', flush=True)
+                for _ in range(20):
+                    rclpy.spin_once(nav, timeout_sec=0.05)
+                me = where()
+                if me:
+                    k2 = min(range(len(way)), key=lambda i: math.hypot(way[i][0] - me[0], way[i][1] - me[1]))
+                    way = way[k2:]
             if r != 'ok':
                 return r, gave
             publish_route([(p[0], p[1]) for p in e['outer_b']] + then_pts)

@@ -145,7 +145,7 @@ function render(s) {
   $('log-robot').textContent = R.name;
   renderLog(R.log);
   if (currentPage() === 'overview') renderOverview(s);
-  if (currentPage() === 'launch') renderLaunch(s);
+  if (currentPage() === 'launch') { renderStartup(s); renderLaunch(s); }
   if (currentPage() === 'monitor') renderMonitor(s);
   if (currentPage() === 'command') renderCommand(s);
   if (currentPage() === 'calib') {
@@ -530,6 +530,8 @@ function renderService(s) {
   });
   const on = s.robots.filter((r) => (v.robots[r.id] || {}).running).length;
   $('svc-count').textContent = on ? `운영 ${on}대${busy ? ` · 서빙 ${busy}` : ''}` : '꺼짐';
+  $('svc-start').disabled = on === s.robots.length;
+  $('svc-stop').disabled = on === 0;
   const name = (rid) => { const r = s.robots.find((x) => x.id === rid); return r ? `<span style="color:${r.color}">${esc(r.name)}</span>` : '—'; };
   const t = (x) => (x ? new Date(x * 1000).toLocaleTimeString() : '');
   const d = (a, b) => (a && b ? fmt(b - a, 0) + ' s' : '');
@@ -537,11 +539,24 @@ function renderService(s) {
   const done = v.trips.filter((x) => x.result === 'done');
   const avg = done.length ? done.reduce((a, x) => a + (x.end - x.start), 0) / done.length : null;
   $('svc-sum').textContent = v.trips.length ? `완료 ${done.length} · 실패 ${v.trips.filter((x) => x.result === 'failed').length}${avg !== null ? ` · 평균 ${fmt(avg, 0)} s` : ''}` : '';
+  renderServiceStats(s, v);
   $('svc-table').innerHTML = '<tr><th>출발</th><th>로봇</th><th>테이블</th><th>가는 시간</th><th>테이블에서</th><th>음료</th><th>돌아온 시간</th><th>결과</th></tr>'
     + (rows.length ? rows.map((x) => `<tr><td>${t(x.start)}</td><td>${name(x.robot)}</td><td><b>${esc(x.table || '')}</b></td>
       <td>${d(x.start, x.arrive)}</td><td>${d(x.arrive, x.leave)}</td><td>${x.taken === null || x.taken === undefined ? '' : x.taken ? '가져감' : '60 s 지남'}</td>
       <td>${d(x.leave, x.end)}</td><td><span class="tag ${x.result === 'done' ? 'ok' : x.result === 'failed' ? 'bad' : 'warn'}">${{ done: '완료', failed: '실패', serving: '진행 중' }[x.result] || x.result}</span>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</td></tr>`).join('')
       : '<tr><td colspan="8" class="muted">기록 없음</td></tr>');
+}
+function renderServiceStats(s, v) {
+  const st = v.stats; if (!st) return;
+  const sec = (x) => (x === null || x === undefined ? '—' : fmt(x, 0) + ' s');
+  const pct = (x) => (x === null || x === undefined ? '—' : Math.round(x * 100) + '%');
+  const rname = (rid) => { const r = s.robots.find((x) => x.id === rid); return r ? `<span style="color:${r.color}">${esc(r.name)}</span>` : rid; };
+  const rows = [['오늘', st.today], ['전체', st.all]]
+    .concat(Object.entries(st.tables).map(([t, x]) => [`<b>${esc(t)}</b>`, x]))
+    .concat(Object.entries(st.robots).map(([r, x]) => [rname(r), x]));
+  $('svc-stats').innerHTML = '<tr><th></th><th>서빙</th><th>완료</th><th>실패</th><th>가는 시간</th><th>테이블에서</th><th>돌아온 시간</th><th>한 번 전체</th><th>음료 가져감</th></tr>'
+    + rows.map(([k, x]) => `<tr><td>${k}</td><td>${x.trips}</td><td>${x.done}</td><td>${x.failed ? `<span class="err-bad">${x.failed}</span>` : 0}</td>
+      <td>${sec(x.avg_go)}</td><td>${sec(x.avg_wait)}</td><td>${sec(x.avg_back)}</td><td>${sec(x.avg_total)}</td><td>${pct(x.taken_rate)}</td></tr>`).join('');
 }
 $('svc-card').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -677,6 +692,24 @@ $('cmd-robots').addEventListener('pointerdown', (e) => {
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => $('cmd-robots').addEventListener(ev, teleopEnd));
 window.addEventListener('blur', teleopEnd);
 document.addEventListener('visibilitychange', () => { if (document.hidden) teleopEnd(); });
+
+// ------------------------------------------------------------------ 한 번에 시작 (startup)
+const ST_ICON = { wait: ['대기', ''], run: ['진행 중', 'warn'], ok: ['완료', 'ok'], bad: ['실패', 'bad'] };
+function renderStartup(s) {
+  const st = s.fleet.startup; if (!st) return;
+  $('st-steps').innerHTML = (st.steps || []).map((x, i) => {
+    const [lbl, cls] = ST_ICON[x.state] || [x.state, ''];
+    return `<div class="st-step ${x.state}"><b>${i + 1}. ${esc(x.name)}</b> <span class="tag ${cls}">${lbl}</span>
+      <span class="muted small">${esc(x.note || '')}</span></div>`;
+  }).join('') || '<span class="muted small">아직 시작 안 함</span>';
+  const done = st.steps && st.steps.length && st.steps.every((x) => x.state === 'ok');
+  $('st-tag').textContent = st.running ? `${st.mode === 'real' ? '실물' : '시뮬'} 시작 중` : st.error ? '실패' : done ? '준비 완료' : '';
+  $('st-tag').className = 'tag ' + (st.running ? 'warn' : st.error ? 'bad' : done ? 'ok' : '');
+  $('st-sim').disabled = $('st-real').disabled = !!st.running;
+}
+$('st-sim').addEventListener('click', (e) => act(e.target, () => api('/api/startup', { action: 'start', mode: 'sim' }), '시뮬로 한 번에 시작'));
+$('st-real').addEventListener('click', (e) => act(e.target, () => api('/api/startup', { action: 'start', mode: 'real' }), '실물로 한 번에 시작'));
+$('st-stop').addEventListener('click', (e) => act(e.target, () => api('/api/startup', { action: 'stop' }), '대시보드가 켠 것 모두 정지'));
 
 // ------------------------------------------------------------------ 실행 (launch)
 const lnOpts = {};               // robot -> item -> option values (kept across re-renders)

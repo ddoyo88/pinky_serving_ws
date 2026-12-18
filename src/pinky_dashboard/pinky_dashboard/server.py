@@ -28,12 +28,16 @@ from rclpy.signals import SignalHandlerOptions
 
 from . import cafe_map
 from .service import Service
+from .startup import Startup
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
 
 FLEET = None
 WEB_DIR = None
+
+
+STRIP = 0.40   # m east of the pickup zones: a robot here (not parked) uses the strip in front of both
 
 
 class Fleet:
@@ -63,7 +67,9 @@ class Fleet:
         self.map, self.map_stamp = None, None
         self.refresh_map()
         self.traffic = Traffic(self)
+        self.data_dir = data_dir
         self.service = Service(self)
+        self.startup = Startup(self)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -108,6 +114,7 @@ class Fleet:
         fleet = self.fleet_state(robots)
         fleet['traffic'] = self.traffic.state()
         fleet['service'] = self.service.state()
+        fleet['startup'] = self.startup.snapshot()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -137,6 +144,13 @@ class Fleet:
         """Pickup zones not taken by another robot (standing in it, or its goal / tour ends there).
         Pickup zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
         free = []
+        rects = [self.zone(n) for n in self.pickup_zones()]
+        inside = lambda p, r, m=0.05: p and r and r[0] - m <= p[0] <= r[2] + m and r[1] - m <= p[1] <= r[3] + m  # noqa: E731
+        strip_x = max((r[2] for r in rects if r), default=0.0) + STRIP
+        for other in self.nodes.values():
+            p = other.map_pose()
+            if other is not node and p and p[0] < strip_x and not any(inside(p, r) for r in rects):
+                return []         # moving in front of the zones (leaving, crossing, backing in): every zone waits
         for name in self.pickup_zones():
             r = self.zone(name)
             taken = False
@@ -149,6 +163,10 @@ class Fleet:
                 route = getattr(other, 'route', None)
                 pts.append(route[-1] if route else None)
                 if any(p and r[0] - 0.05 <= p[0] <= r[2] + 0.05 and r[1] - 0.05 <= p[1] <= r[3] + 0.05 for p in pts):
+                    taken = True
+                svc = getattr(other, 'service', None) or {}    # 서빙 운영: on its way back to this zone
+                if svc.get('claim') == name and svc.get('state') in ('returning', 'moving') \
+                        and self.procs.running(other.robot['id'], 'serve_tour'):
                     taken = True
             if not taken:
                 free.append(name)
@@ -383,6 +401,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'result': FLEET.estop(b.get('robot'))})
             if url.path == '/api/proc/stop_all':
                 return self.send(200, {'ok': True, 'result': FLEET.procs.stop_all(b.get('robot'))})
+            if url.path == '/api/startup':    # {action: start|stop, mode: sim|real}
+                act = b.get('action', 'start')
+                res = FLEET.startup.start(b.get('mode', 'sim')) if act == 'start' else FLEET.startup.stop()
+                return self.send(200, {'ok': True, 'result': res})
             if url.path == '/api/service':    # {action: start|stop|loaded|taken|clear, robot, table}
                 return self.send(200, {'ok': True, 'result': FLEET.service_action(b)})
             if url.path == '/api/traffic':    # {enabled: bool}

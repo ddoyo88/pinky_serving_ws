@@ -318,3 +318,8 @@ nav a.active { box-shadow: inset 3px 0 0 var(--robot); }
 .svc-sim { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .svc-sim[hidden] { display: none; }
 .svc-sim button.cross { background: transparent; color: var(--c); border: 1px dashed var(--c); }
+.start-card { margin-bottom: 16px; }
+.start-card h2 { display: flex; align-items: center; gap: 10px; }
+.st-steps { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 8px; }
+.st-step { flex: 1 1 220px; padding: 8px 10px; border-radius: 6px; background: rgba(127,127,127,.06); border-left: 3px solid #888; }
+.st-step.ok { border-left-color: var(--ok, #2a9d58); } .st-step.run { border-left-color: var(--warn, #d99a00); } .st-step.bad { border-left-color: var(--bad, #d33); }
