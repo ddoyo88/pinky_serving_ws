@@ -20,3 +20,6 @@ rosbag2_*/
 
 # 대시보드 캘리브레이션 캡처 사진 (결과 yaml은 커밋)
 calibration/*/camera/images/
+
+# 대시보드 서빙 기록 (실행 데이터)
+calibration/service_trips.jsonl

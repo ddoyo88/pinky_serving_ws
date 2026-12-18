@@ -66,13 +66,47 @@ TF: `map → odom → base_footprint → base_link → …` (pinky_description �
 
 ## 4. Installation & Build
 
+Ubuntu 24.04 + [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)(`ros-jazzy-desktop`)이 설치된 PC 기준.
+
 ```bash
-git clone --recurse-submodules <이 저장소 URL> pinky_serving_ws
+# 1) 받기 (pinky_pro 서브모듈 포함)
+git clone --recurse-submodules https://github.com/<계정>/pinky_serving_ws.git
 cd pinky_serving_ws
+# (이미 받았는데 src/pinky_pro 가 비어 있으면) git submodule update --init
+
+# 2) 의존성
+sudo apt update
+sudo apt install -y python3-rosdep python3-colcon-common-extensions \
+     ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-slam-toolbox \
+     python3-opencv python3-matplotlib python3-numpy python3-yaml python3-scipy python3-pil
+sudo rosdep init 2>/dev/null; rosdep update
 source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+pip install --break-system-packages "mujoco==3.6.0" "trimesh>=4,<5" "pycollada>=0.9,<1"   # MuJoCo 시뮬 (pinky_pro 안내와 같음)
+sudo apt install -y fonts-noto-cjk          # 평면도 · 가구 자르기 본 PDF 한글 (선택)
+
+# 3) 빌드
 colcon build --symlink-install --packages-up-to pinky_mujoco pinky_navigation pinky_serving_sim pinky_dashboard
 source install/setup.bash
 ```
+
+DDS는 CycloneDDS를 씁니다. 터미널마다 (또는 `~/.bashrc`에):
+```bash
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+source scripts/sim_env.sh        # 시뮬만 할 때: 루프백 전용 DDS (와이파이 없어도 됨, 실물 로봇과는 통신 안 됨)
+```
+실물 로봇과 같이 쓸 때는 `config/dds/cyclonedds_robots.example.xml`을 `~/cyclonedds.xml`로 복사해 로봇 IP를 넣고
+`export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml` (로봇 라즈베리파이에도 PC IP를 넣은 같은 파일).
+
+### 빠른 시작 (시뮬, 두 대 서빙)
+```bash
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+source scripts/sim_env.sh
+ros2 run pinky_dashboard dashboard          # 브라우저 http://localhost:8080
+```
+1. **실행** 탭 → **시뮬로 시작**: MuJoCo 카페(2대) → 두 대 Nav2 → 두 대 서빙 운영까지 자동 (약 15 s, 단계가 모두 '완료'가 될 때까지).
+2. **명령** 탭 → 서빙 운영 카드에서 로봇마다 **음료 올림 → Tn** (자기 통로 테이블만 보임) → 그 로봇이 바로 출발.
+3. 테이블에 도착하면 **음료 가져감** (안 누르면 60 s 뒤) → U턴해서 픽업존으로 후진 주차. 기록 · 통계는 같은 카드 아래.
 
 ---
 
@@ -130,8 +164,13 @@ ros2 run pinky_dashboard dashboard                     # 브라우저로 http://
 
 pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringup을 저장된 명령으로 다시 띄웁니다. 캡처 사진(`calibration/*/camera/images/`)은 git에서 제외.
 
-### 5-3. Real robot
-아직 없음. 실물 카페를 만든 뒤 SLAM 지도와 서빙 좌표를 다시 찍는다.
+### 5-3. Real robot (두 대 실물)
+1. **로봇마다 domain 나누기**: 서빙 1 라즈베리파이 `export ROS_DOMAIN_ID=11`, 서빙 2 `export ROS_DOMAIN_ID=12` (+ 위의 CycloneDDS 설정, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
+2. **대시보드가 bringup을 켜게 하려면** `config/robots.yaml`의 `ssh:`에 `pinky@<로봇 IP>`를 넣고 PC에서 `ssh-copy-id pinky@<로봇 IP>` (비밀번호 없이 키로 접속돼야 함). 비워 두면 실행 탭이 로봇에서 칠 명령만 보여 줌.
+3. **캘리브레이션 탭**(로봇마다): 오도메트리(직진 1 m 줄자 실측 → `wheel_radius`, 720° 회전 → `wheel_separation`) · 카메라(8×6 체커보드 25 mm) · IMU. 결과는 `calibration/<로봇>/pinky_calibration.yaml` — bringup을 저장된 값으로 다시 켬.
+4. **지도**: 실물 카페를 만든 뒤 SLAM(로봇 domain에서 `ros2 launch pinky_navigation map_building.launch.xml`)으로 지도를 만들고 픽업존 · 서빙 위치를 실측해 `cafe_layout.yaml`에 맞춤 (`generate`). 그 전에는 시뮬 지도(`maps/cafe.yaml`)로 시험.
+5. **실행** 탭 → **실물로 시작** (bringup → Nav2 → 서빙 운영). 팔 · 트레이 센서가 각 로봇 domain에 `tray/loaded {"table": "T3"}` · `tray/taken`을 보내면 시뮬과 똑같이 움직임 (`service/state`의 `tables` = 그 로봇이 받을 수 있는 테이블).
+6. 음료 때문에 속도를 낮춰 둠(직진 0.12 m/s · 가속 0.3 m/s²) — 실제 컵을 올려 보고 `params/cafe_nav2_params.yaml`에서 맞춤.
 
 ---
 
@@ -139,7 +178,7 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 
 - 노드가 `wlp0s20f3: does not match an available interface` / `failed to create domain`으로 죽음
   → `~/cyclonedds.xml`이 없는 네트워크 장치 이름을 가리킴 (와이파이 이름이 `wlo1`로 바뀜).
-  `~/cyclonedds.xml`을 `<NetworkInterface autodetermine="true"/>`로 고쳐 해결 (원본: `~/cyclonedds.xml.bak-20261216`).
+  `~/cyclonedds.xml`을 `<NetworkInterface autodetermine="true"/>`로 고쳐 해결 (`config/dds/cyclonedds_robots.example.xml`처럼).
   와이파이 없이 시뮬만 할 때는 터미널마다 `source scripts/sim_env.sh` (루프백 전용, 실물 로봇과는 통신 안 됨).
 - 2대 시뮬은 `multi_sim.py`가 pinky_mujoco의 모델 생성기로 로봇을 2번 넣은 **한 카페**입니다 (pinky_pro는 안 고침). 로봇마다 보이지 않는 몸체+트레이 상자(geom group 3)가 있어 상대 라이다에 잡히고 서로 부딪힘. 시뮬은 두 로봇 공용이라 실행 탭에서 켜고 끄면 둘 다 켜지고 꺼짐.
 - upstream `dev/multi` 브랜치(namespace 방식)는 `wheel_radius`·`wheel_separation` 파라미터를 없애 로봇별 캘리브레이션을 넣을 수 없어서 domain 분리를 택함 ([ADR-02](docs/decisions.md)).

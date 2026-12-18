@@ -1,0 +1,22 @@
+<!-- PC <-> real robots over Wi-Fi (CycloneDDS, unicast). Copy to ~/cyclonedds.xml and fill in the robots' IPs:
+       cp config/dds/cyclonedds_robots.example.xml ~/cyclonedds.xml
+       export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+       export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml
+     Use the same file (with the PC's IP as a peer) on each robot's Raspberry Pi. -->
+<CycloneDDS>
+  <Domain id="any">
+    <General>
+      <Interfaces><NetworkInterface autodetermine="true"/></Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+    </General>
+    <Discovery>
+      <Peers>
+        <Peer Address="localhost"/>
+        <Peer Address="192.168.0.11"/>  <!-- 서빙 1 (ROS_DOMAIN_ID 11): change to its IP -->
+        <Peer Address="192.168.0.12"/>  <!-- 서빙 2 (ROS_DOMAIN_ID 12): change to its IP -->
+      </Peers>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>
