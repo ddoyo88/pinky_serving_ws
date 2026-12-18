@@ -124,6 +124,13 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
         z = min(zones, key=lambda n: math.hypot(me[0] - poses[n]['x'], me[1] - poses[n]['y']))
         return z if math.hypot(me[0] - poses[z]['x'], me[1] - poses[z]['y']) < 0.10 else None
 
+    def own_tables(zone):
+        """Tables whose serving stop is on this pickup zone's aisle (the drinks this robot takes from there)."""
+        if not zone:
+            return []
+        return sorted({t for st, t in serves.items() if st in poses
+                       and min(zones, key=lambda n: abs(poses[n]['y'] - poses[st]['y'])) == zone})
+
     def wait_zone_free(e):
         """Before driving to the aisle's west end: the pickup zone on this side must be free (else wait here,
         in the aisle, clear of the strip the other robot uses to move away)."""
@@ -146,7 +153,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             break
         spin(0.1)
     idle_zone = {'z': my_zone(), 't': time.time(), 'failed': False}
-    say('idle', zone=idle_zone['z'])
+    say('idle', zone=idle_zone['z'], tables=own_tables(idle_zone['z']))
     while rclpy.ok():
         spin(0.1)
         if not idle_zone['failed'] and time.time() - idle_zone['t'] > 1.0:             # keep the zone current while parked (TF comes late)
@@ -154,7 +161,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             z = my_zone()
             if z != idle_zone['z']:
                 idle_zone['z'] = z
-                say('idle', zone=z)
+                say('idle', zone=z, tables=own_tables(z))
         mv = new('service/move')
         if mv and mv.get('zone') in poses:
             idle_zone['failed'] = False
@@ -163,7 +170,8 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             r = leave_pickup(clock, poses[mv['zone']])
             r = park(mv['zone'], clock) if r == 'ok' else r
             idle_zone['z'], idle_zone['failed'] = my_zone(), r != 'ok'
-            say('idle' if r == 'ok' else 'failed', zone=idle_zone['z'], note='' if r == 'ok' else 'move failed')
+            say('idle' if r == 'ok' else 'failed', zone=idle_zone['z'], tables=own_tables(idle_zone['z']),
+                note='' if r == 'ok' else 'move failed')
             continue
         msg = new('tray/loaded')
         if not msg:
@@ -173,7 +181,11 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
         trip['table'] = table
         stops = [st for st, t in serves.items() if t == table and st in poses]
         if not stops:
-            say('idle', zone=my_zone(), note=f'unknown table {table!r}')
+            say('idle', zone=my_zone(), tables=own_tables(my_zone()), note=f'unknown table {table!r}')
+            continue
+        here = my_zone()
+        if here and table not in own_tables(here):          # rule: own aisle only (the arm should not do this)
+            say('idle', zone=here, tables=own_tables(here), note=f'{table} is not on this aisle — not going')
             continue
         me = where()
         stop = min(stops, key=lambda st: abs(poses[st]['y'] - me[1]) if me else 0)   # T2: the aisle it is on
@@ -214,6 +226,7 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
         publish_route([])
         idle_zone['z'], idle_zone['failed'] = my_zone(), r != 'ok'
         say('idle' if r == 'ok' else 'failed', zone=idle_zone['z'] or z, table=table, taken=taken,
+            tables=own_tables(idle_zone['z'] or z),
             note='' if r == 'ok' else 'parking failed')
 
 

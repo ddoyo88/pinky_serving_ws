@@ -150,15 +150,9 @@ class Service:
         if st.get('state') != 'idle':
             raise RuntimeError(f"{node.robot['name']}: 픽업존에서 기다리는 중이 아닙니다 ({st.get('state') or '서빙 운영 꺼짐'})")
         zone = st.get('zone')
-        own = {side for side, _, _ in self.sides[table]}
-        if zone and zone not in own:                 # it has to cross to the other aisle: that zone must empty
-            other = next((r for r in self.fleet.order if r != rid
-                          and self.state_of(r).get('state') == 'waiting_cross'
-                          and self.state_of(r).get('cross') == zone), None)
-            if other:
-                raise RuntimeError(f"{node.robot['name']}: {table}은(는) 건너편 통로 테이블인데, "
-                                   f"{self.fleet.get(other).robot['name']}도 이 로봇 자리가 비기를 기다리는 중 — 서로 기다려 멈춥니다. "
-                                   f"이 로봇에는 {', '.join(t for t, o in sorted(self.sides.items()) if zone in {x[0] for x in o})} 음료를 올려 주세요")
+        if zone and table not in self.own_tables(zone):   # 규칙(2026-12-18): 자기 통로 테이블 음료만
+            raise RuntimeError(f"{node.robot['name']}: {table}은(는) 건너편 통로 테이블입니다 — "
+                               f"{zone.replace('pickup_', '픽업 ')}에는 {', '.join(self.own_tables(zone))} 음료만 올립니다")
         node.tray_loaded(table, by)
         return table
 
@@ -168,6 +162,21 @@ class Service:
         if self.state_of(rid).get('state') != 'at_table':
             raise RuntimeError(f"{node.robot['name']}: 테이블에서 기다리는 중이 아닙니다")
         node.tray_taken(by)
+        return True
+
+    def own_tables(self, zone):
+        """Tables served from this pickup zone's own aisle (no crossing): the only drinks put on its tray."""
+        return sorted(t for t, opts in self.sides.items() if zone in {o[0] for o in opts})
+
+    def reset_stats(self):
+        """Forget every saved trip (records file emptied) — e.g. after test runs."""
+        with self.lock:
+            self.history = []
+            self.trips = [t for t in self.trips if t.get('end') is None]
+            try:
+                open(self.file, 'w').close()
+            except OSError:
+                pass
         return True
 
     def clear(self):
@@ -187,6 +196,7 @@ class Service:
             robots = {rid: {**self.state_of(rid), 'running': self.fleet.procs.running(rid, 'serve_tour')}
                       for rid in self.fleet.order}
             return {'robots': robots, 'tables': sorted(self.sides),
+                    'own': {z: self.own_tables(z) for z in self.zones},
                     'sides': {t: [{'side': s, 'return': r, 'stop': st} for s, r, st in o] for t, o in self.sides.items()},
                     'trips': [dict(t) for t in self.trips[-KEEP:]],
                     'stats': stats(self.history, self.fleet.order)}

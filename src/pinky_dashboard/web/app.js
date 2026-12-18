@@ -520,9 +520,9 @@ function renderService(s) {
     q('sim').hidden = !sim;
     el.querySelectorAll('[data-sload]').forEach((b) => {
       b.disabled = st.state !== 'idle';
-      const cross = !!st.zone && !(v.sides[b.dataset.table] || []).some((o) => o.side === st.zone);
-      b.classList.toggle('cross', cross);     // other aisle: leaves once the other pickup zone is empty
-      b.title = cross ? '건너편 통로 테이블 — 건너편 픽업존이 비어야 출발' : '';
+      const cross = !!st.zone && !((v.own || {})[st.zone] || []).includes(b.dataset.table);
+      b.hidden = cross;                        // own aisle only: the other aisle's drinks go on the other robot
+      b.title = '';
     });
     el.querySelector('[data-staken]').disabled = st.state !== 'at_table';
     el.querySelector('[data-sstart]').disabled = !!st.running;
@@ -563,6 +563,7 @@ $('svc-card').addEventListener('click', (e) => {
   if (b.id === 'svc-start') act(b, () => api('/api/service', { action: 'start' }), '두 대 서빙 운영 시작');
   if (b.id === 'svc-stop') act(b, () => api('/api/service', { action: 'stop' }), '서빙 운영 정지');
   if (b.id === 'svc-clear') act(b, () => api('/api/service', { action: 'clear' }), '끝난 기록 지움');
+  if (b.id === 'svc-reset') act(b, () => api('/api/service', { action: 'reset_stats' }), '서빙 통계 초기화 (저장된 기록 모두 지움)');
   if (b.dataset.sstart) act(b, () => api('/api/service', { action: 'start', robot: b.dataset.sstart }), '서빙 운영 시작');
   if (b.dataset.sstop) act(b, () => api('/api/service', { action: 'stop', robot: b.dataset.sstop }), '서빙 운영 정지');
   if (b.dataset.sload) act(b, () => api('/api/service', { action: 'loaded', robot: b.dataset.sload, table: b.dataset.table }), `음료 올림: ${b.dataset.table} → 출발`);
