@@ -193,6 +193,10 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 
 ---
 
+**카페 제작 도면 (A4 가로, 1:10):** `docs/cafe_build_plan.pdf` (그림: `docs/assets/cafe_build_plan.png`) — 바닥 1800×1200, 테이블 · 의자 위치와 크기, 통로 폭 313, 픽업존 테이프 263×200 위치, 두산 팔 받침, 서빙 정지 위치를 바닥 안쪽 왼쪽 아래 모서리 기준 mm로. 2쪽 = 좌표표(테이블 · 의자 x/y 범위) + 테이블 한 세트 상세. `cafe_layout.yaml`을 바꾸면 `ros2 run pinky_serving_sim build_plan`으로 다시 만듦.
+
+![카페 제작 도면](docs/assets/cafe_build_plan.png)
+
 **가구 자르기 본 (A4, 1:1):** `docs/cut_templates.pdf` — 테이블 · 의자 좌석 · 등받이의 면을 실제 크기로, 부품별 개수 표와 100 mm 확인 눈금. `cafe_layout.yaml`을 바꾸면 `ros2 run pinky_serving_sim cut_templates`로 다시 만듦. 실제 크기(100 %)로 인쇄.
 
 ## 7. 더 자세한 문서

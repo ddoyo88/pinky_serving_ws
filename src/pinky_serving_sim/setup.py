@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'generate = pinky_serving_sim.generate:main',
             'cut_templates = pinky_serving_sim.cut_templates:main',
+            'build_plan = pinky_serving_sim.build_plan:main',
             'serve_tour = pinky_serving_sim.serve_tour:main',
             'multi_sim = pinky_serving_sim.multi_sim:main',
         ],
