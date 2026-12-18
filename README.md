@@ -70,7 +70,7 @@ Ubuntu 24.04 + [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-I
 
 ```bash
 # 1) 받기 (pinky_pro 서브모듈 포함)
-git clone --recurse-submodules https://github.com/<계정>/pinky_serving_ws.git
+git clone --recurse-submodules https://github.com/ddoyo88/pinky_serving_ws.git
 cd pinky_serving_ws
 # (이미 받았는데 src/pinky_pro 가 비어 있으면) git submodule update --init
 
