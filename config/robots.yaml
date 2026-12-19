@@ -1,6 +1,10 @@
 # 핑키 서빙 로봇 목록 — pinky_dashboard, 2대 시뮬 launch(cafe_sim_two.launch.py)가 읽음.
 #
-# 로봇마다 ROS_DOMAIN_ID를 나눕니다. pinky_pro @ b1600c3 의 bringup 은 namespace 를 지원하지 않고
+# 로봇마다 ROS_DOMAIN_ID를 나눕니다. 실물 2대 = 축구 프로젝트 때 쓴 핑키 2대 그대로 (2026-12-19):
+#   서빙 1 = 노랑 pinky1 (domain 37), 서빙 2 = 파랑 raspi (domain 38). DDS = CycloneDDS 유니캐스트(~/cyclonedds.xml Peers):
+#   이 PC의 IP가 두 로봇의 ~/cyclonedds.xml <Peer>에, 두 로봇 IP가 이 PC의 ~/cyclonedds.xml <Peer>에 있어야 함.
+# sim_domain_id: 시뮬은 이 도메인(47 · 48)에서만 — 대시보드를 --sim 으로 켜면 씀. 실물과 같은 도메인에서 시뮬을 켜면
+#   시뮬의 cmd_vel로 실물 로봇이 움직이므로, 실물 모드 대시보드는 시뮬을 거부함. pinky_pro @ b1600c3 의 bringup 은 namespace 를 지원하지 않고
 # (odom·base_footprint TF 이름이 겹침), dev/multi 브랜치는 namespace 를 지원하지만 wheel_radius·
 # wheel_separation 파라미터를 없앴기 때문에(코드에 고정) 로봇별 캘리브레이션을 넣을 수 없습니다.
 # 로봇(라즈베리파이)에서는:  export ROS_DOMAIN_ID=<domain_id>  후 bringup.
@@ -13,14 +17,16 @@
 robots:
   - id: serving1
     name: 서빙 1
-    domain_id: 11
+    domain_id: 37             # 노랑 pinky1 (축구 프로젝트)
+    sim_domain_id: 47
     namespace: ''
     color: '#ff5fa2'
     start_pose: pickup_1      # 픽업존 (두산 팔 앞)
     ssh: ''
   - id: serving2
     name: 서빙 2
-    domain_id: 12
+    domain_id: 38             # 파랑 raspi (축구 프로젝트)
+    sim_domain_id: 48
     namespace: ''
     color: '#4fb3ff'
     start_pose: wait_1        # 픽업 대기존 (픽업존 바로 위)

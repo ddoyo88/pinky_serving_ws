@@ -145,6 +145,13 @@ class ProcessManager:
         opt = {o['key']: options.get(o['key'], o['default']) for o in ITEMS[item]['options']}
         if item == 'serve_tour':          # set by the dashboard itself (서빙 운영), not shown in the 실행 tab
             opt.update({k: options[k] for k in ('service', 'pickup_wait', 'load_first', 'wait_load') if k in options})
+        sim_mode = getattr(self.fleet, 'sim_mode', False)
+        if item == 'sim' and not sim_mode and any(r.robot.get('sim_domain_id', r.robot['domain_id']) != r.robot['domain_id']
+                                                  for r in self.fleet.nodes.values()):
+            raise RuntimeError('실물 모드(실물 로봇 도메인)에서는 시뮬을 켜지 않습니다 — 시뮬 명령이 실물 로봇을 움직임. '
+                               '대시보드를 --sim 으로 다시 켜세요 (ros2 run pinky_dashboard dashboard --sim)')
+        if item == 'bringup' and sim_mode:
+            raise RuntimeError('시뮬 모드(--sim)에서는 실물 bringup을 하지 않습니다 — 대시보드를 --sim 없이 다시 켜세요')
         if item == 'sim':                 # one world, every robot; the bridge picks each robot's domain
             cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_sim_two.launch.py', f'robots:={self.fleet.robots_file}',
                    'nav:=false', f'viewer:={str(bool(opt["viewer"])).lower()}',

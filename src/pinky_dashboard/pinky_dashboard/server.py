@@ -541,10 +541,24 @@ def main(args=None):
     parser.add_argument('--data-dir', default=os.environ.get('PINKY_DASHBOARD_DATA', str(data)))
     parser.add_argument('--robots', default=str(robots_file), help='robot list (config/robots.yaml)')
     parser.add_argument('--web-dir', default=str(web))
+    parser.add_argument('--sim', action='store_true',
+                        help="simulator: each robot on its sim_domain_id (robots.yaml), never the real robots' domains")
     opts, ros_args = parser.parse_known_args(args)
     WEB_DIR = pathlib.Path(opts.web_dir)
 
-    FLEET = Fleet(load_robots(opts.robots), opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], opts.robots)
+    robots, robots_path = load_robots(opts.robots), opts.robots
+    if opts.sim:                 # sim domains: the simulator's cmd_vel must never reach a real robot
+        for r in robots:
+            r['domain_id'] = int(r.get('sim_domain_id', r['domain_id']))
+            r['ssh'] = ''
+        robots_path = os.path.join(opts.data_dir, 'robots_sim.yaml')      # what the sim / Nav2 launches read
+        os.makedirs(opts.data_dir, exist_ok=True)
+        with open(robots_path, 'w') as f:
+            yaml.safe_dump({'robots': robots}, f, allow_unicode=True, sort_keys=False)
+    FLEET = Fleet(robots, opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], robots_path)
+    FLEET.sim_mode = opts.sim
+    print(f"[pinky_dashboard] {'시뮬' if opts.sim else '실물'} 모드: "
+          + ', '.join(f"{r['name']} domain {r['domain_id']}" for r in robots), flush=True)
     server = ThreadingHTTPServer((opts.host, opts.port), Handler)
     server.daemon_threads = True
 

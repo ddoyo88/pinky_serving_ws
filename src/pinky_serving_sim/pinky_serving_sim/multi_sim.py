@@ -343,7 +343,9 @@ def load_robots(path):
     out = []
     for r in robots:
         p = poses[r.get('start_pose', 'pickup_1')]
-        out.append(dict(r, prefix=r['id'] + '_', spawn=(p['x'], p['y'], float(p['yaw']))))   # pose yaw (one-way cafe: facing south)
+        # the simulator only ever runs on sim_domain_id (robots.yaml): on a real robot's domain its cmd_vel would drive it
+        out.append(dict(r, domain_id=int(r.get('sim_domain_id', r['domain_id'])), prefix=r['id'] + '_',
+                        spawn=(p['x'], p['y'], float(p['yaw']))))   # pose yaw (one-way cafe: facing south)
     return out
 
 

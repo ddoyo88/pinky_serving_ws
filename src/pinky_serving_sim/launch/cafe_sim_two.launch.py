@@ -33,6 +33,8 @@ def setup(context):
 
     cfg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
     robots = yaml.safe_load(Path(cfg('robots')).read_text())['robots']
+    for robot in robots:             # sim domains only (robots.yaml sim_domain_id): never a real robot's domain
+        robot['domain_id'] = int(robot.get('sim_domain_id', robot['domain_id']))
     urdf = add_tray(expand_urdf(mappings={'cam_tilt_deg': '8', 'screen_tilt_deg': '-25'}),
                     PKG / 'config' / 'cafe_layout.yaml')
     out = Path.home() / '.cache/pinky_mujoco/cafe_multi'

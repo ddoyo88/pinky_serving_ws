@@ -25,8 +25,8 @@ upstream pinky_pro `dev/multi` 브랜치는 namespace(`/pinky1/odom`, TF `pinky1
 bringup의 `wheel_radius`·`wheel_separation` 파라미터를 없애고 코드 상수(0.028 · 0.0961)로 바꿈. 고정된 서브모듈
 `main` @ b1600c3 은 파라미터는 있지만 namespace·frame_prefix 를 지원하지 않음.
 
-**결정.** 로봇마다 ROS_DOMAIN_ID 를 다르게 함 (`config/robots.yaml`: 서빙 1 = 11, 서빙 2 = 12).
-- 로봇의 bringup 은 그대로 쓰고 `export ROS_DOMAIN_ID=11` 만 다름. 로봇별 캘리브레이션 값을 launch 인자로 넣을 수 있음.
+**결정.** 로봇마다 ROS_DOMAIN_ID 를 다르게 함 (`config/robots.yaml`: 서빙 1 = 37, 서빙 2 = 38 — 2026-12-19 축구 프로젝트의 핑키 2대를 그대로 쓰면서 11 · 12에서 바꿈. 시뮬은 `sim_domain_id` 47 · 48, 대시보드 `--sim`).
+- 로봇의 bringup 은 그대로 쓰고 `export ROS_DOMAIN_ID=37` 만 다름. 로봇별 캘리브레이션 값을 launch 인자로 넣을 수 있음.
 - 대시보드는 한 프로세스에서 로봇마다 rclpy Context(domain)를 따로 만들어 둘 다 봄.
 - 시뮬은 `cafe_sim_two.launch.py`가 같은 카페를 domain 별로 하나씩 띄움.
 - `robots.yaml`에 namespace 칸을 남겨 둠: dev/multi 방식으로 옮길 때 domain_id 를 같게 하고 namespace 만 넣으면 대시보드는 그대로 동작.

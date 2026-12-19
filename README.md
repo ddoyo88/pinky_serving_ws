@@ -149,10 +149,10 @@ SLAM으로 지도를 직접 만들어 보려면 `nav:=false`로 띄우고
 
 ### 5-2. 대시보드 (서빙 1 · 서빙 2, 실행 · 관제 · 명령 · 캘리브레이션)
 ```bash
-ros2 launch pinky_serving_sim cafe_sim_two.launch.py   # 한 카페에 2대 (서빙 1 domain 11, 서빙 2 domain 12; 서로 라이다에 보이고 부딪힘; nav:=true 로 Nav2도)
+ros2 launch pinky_serving_sim cafe_sim_two.launch.py   # 한 카페에 2대 (시뮬은 서빙 1 domain 47, 서빙 2 domain 48 = `sim_domain_id`; 서로 라이다에 보이고 부딪힘; nav:=true 로 Nav2도)
 ros2 run pinky_dashboard dashboard                     # 브라우저로 http://localhost:8080 (다른 PC: http://<IP>:8080)
 ```
-로봇 2대는 **ROS_DOMAIN_ID로 나눕니다** ([ADR-02](docs/decisions.md), `config/robots.yaml`). 실물은 로봇마다 라즈베리파이에서 `export ROS_DOMAIN_ID=11`(서빙 1) / `12`(서빙 2) 후 bringup.
+로봇 2대는 **ROS_DOMAIN_ID로 나눕니다** ([ADR-02](docs/decisions.md), `config/robots.yaml`). 실물 = 축구 프로젝트 때 쓴 핑키 2대: 서빙 1 = 노랑 pinky1 **domain 37**, 서빙 2 = 파랑 raspi **domain 38** (로봇 라즈베리파이 `~/.bashrc`의 ROS_DOMAIN_ID, CycloneDDS 유니캐스트 — PC IP가 두 로봇 `~/cyclonedds.xml` `<Peer>`에, 두 로봇 IP가 PC `~/cyclonedds.xml`에). **시뮬은 47 · 48**(`sim_domain_id`)에서만: 대시보드를 `ros2 run pinky_dashboard dashboard --sim`으로 켜면 시뮬 도메인을 쓰고, `--sim` 없이(실물 모드) 켜면 시뮬 시작을 거부함 — 같은 도메인이면 시뮬의 `cmd_vel`로 실물 로봇이 움직이기 때문. `cafe_sim_two` · `multi_sim`도 늘 `sim_domain_id`를 씀.
 네 탭(**실행 · 관제 · 명령 · 캘리브레이션**)이 모두 동작합니다. 위쪽에 로봇마다 상태 칸(토픽 Hz · 배터리 · 그 로봇만 **정지**), 오른쪽 위 **전체 비상 정지**(Space)는 두 로봇 모두 시험을 멈추고 cmd_vel 0을 보냅니다. 캘리브레이션은 위의 **서빙 1 / 서빙 2**를 골라 로봇마다 따로 하고, 결과도 로봇별 폴더에 저장됩니다.
 
 | 탭 | 하는 일 | 결과 |
@@ -163,14 +163,14 @@ ros2 run pinky_dashboard dashboard                     # 브라우저로 http://
 | 실행 · 한 번에 시작 | **시뮬로 시작 / 실물로 시작**: 시뮬(또는 두 로봇 실물 bringup) → odom 확인 → 두 대 Nav2 → AMCL 위치 확인 → 두 대 서빙 운영(픽업존 대기)까지 차례로 켜고 단계별 진행 · 실패를 보여 줌. 이미 켜진 것은 건너뜀, '모두 정지'로 대시보드가 켠 것 모두 끔 (`pinky_dashboard/startup.py`) | — |
 | 명령 · 서빙 운영 | **일방통행 카페(지금)**: 한 대는 픽업존, 한 대는 대기존에서 시작. 픽업존 로봇에 아무 테이블(T1–T6) 음료나 올리면 루프를 따라 그 테이블 → 음료 가져가면(최대 60 s) 루프를 계속 돌아 대기존('대기존' 상태) → 픽업존이 비면 들어가 다음 음료를 기다림. 통로 규칙 없음. 아래는 예전 순환 동선 때 설명 — **서빙 운영**(위 카드): '두 대 운영 시작' → 각 로봇이 `serve_tour --service`로 픽업존에서 기다림. **음료가 트레이에 올려진 로봇이 바로 그 테이블로 출발**(배정 없음), 음료를 가져갈 때까지(최대 60 s) 기다렸다 U턴 → 나온 쪽 픽업존으로 후진 주차. 실제 로봇은 팔 · 트레이 센서가 `tray/loaded {"table"}` · `tray/taken`을 보내고, **시뮬에서만** 로봇별 '음료 올림 → T1…T5' · '음료 가져감' 버튼이 그 대신. **자기 통로 음료만**: 픽업 1(아래 통로)에는 T2 · T3 · T5, 픽업 2(위 통로)에는 T1 · T2 · T4 — 로봇이 `service/state`의 `tables`로 알려 주고(실제 팔은 이걸 보고 실음), 대시보드는 그 버튼만 보이며, 건너편 테이블 음료가 오면 로봇은 출발하지 않음. 돌아올 픽업존에 다른 로봇이 서 있으면 대시보드가 그 로봇을 빈 픽업존으로 옮김(`service/move`). 아래 표 = 서빙 기록(가는 시간 · 테이블에서 · 음료 · 돌아온 시간)과 **서빙 통계**(오늘 · 전체 · 테이블별 · 로봇별 평균, 음료 가져간 비율) — 기록은 `service_trips.jsonl`에 저장돼 대시보드를 다시 켜도 남음, '통계 초기화'로 지움. (`pinky_dashboard/service.py`) |
 | 명령 (로봇별 카드 2개) | **서빙 지시**: 테이블 T1–T5를 누른 순서대로 → 끝나면 나온 쪽의 빈 픽업존 → `서빙 시작`(서빙 투어와 같음, Nav2 먼저) · `투어 정지`, 진행 상황 한 줄. **이동**: 픽업존으로 · 목표 취소. **수동 조종**: ▲▼⟲⟳ 를 누르고 있는 동안만 움직임(느리게 0.06 m/s · 0.5 rad/s / 보통 0.12 · 1.0, 서버 상한 0.15 · 1.2). 페이지가 0.15 s마다 다시 보내고, 끊기면 0.4 s 안에 cmd_vel 0 (데드맨). Nav2 이동 · 서빙 투어 · 양보 · 캘리브레이션 시험 중에는 막힘. 로봇마다 `이 로봇 정지` | 화면만 |
-| 오도메트리 (로봇별) | 직진(odom으로 1 m 재고 정지) → 줄자 실측 mm 입력 → `wheel_radius`, 제자리 회전(720°) → 방향 오차 ° 입력 → `wheel_separation`. 시뮬은 `/ground_truth`, IMU가 있으면 IMU 각이 자동 실측값 | `calibration/<로봇>/pinky_calibration.yaml` + `ROS_DOMAIN_ID=11 ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=… wheel_separation:=…` 명령 |
+| 오도메트리 (로봇별) | 직진(odom으로 1 m 재고 정지) → 줄자 실측 mm 입력 → `wheel_radius`, 제자리 회전(720°) → 방향 오차 ° 입력 → `wheel_separation`. 시뮬은 `/ground_truth`, IMU가 있으면 IMU 각이 자동 실측값 | `calibration/<로봇>/pinky_calibration.yaml` + `ROS_DOMAIN_ID=37 ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=… wheel_separation:=…` 명령 |
 | 카메라 | pinky_study 절차: 8×6 내부 코너 · 25 mm 체커보드, 실시간 코너 표시 · 커버리지 막대 · 캡처(C) 또는 `calib_img` 폴더 불러오기 → OpenCV 계산, 사진별 오차, 왜곡 보정 미리보기 | `calibration/<로봇>/camera/front_camera.yaml` (ROS camera_info) + `camera_matrix.npy` · `dist_coeffs.npy` |
 | IMU | BNO055 정지 측정(자이로 바이어스·노이즈, \|a\|, 기울기), 회전 시험 때 자이로 단위·방향 점검 | yaml의 `imu:` |
 
 pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringup을 저장된 명령으로 다시 띄웁니다. 캡처 사진(`calibration/*/camera/images/`)은 git에서 제외.
 
 ### 5-3. Real robot (두 대 실물)
-1. **로봇마다 domain 나누기**: 서빙 1 라즈베리파이 `export ROS_DOMAIN_ID=11`, 서빙 2 `export ROS_DOMAIN_ID=12` (+ 위의 CycloneDDS 설정, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
+1. **로봇마다 domain 나누기**: 서빙 1(노랑 pinky1) 라즈베리파이 `export ROS_DOMAIN_ID=37`, 서빙 2(파랑 raspi) `export ROS_DOMAIN_ID=38` (+ 위의 CycloneDDS 설정, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
 2. **대시보드가 bringup을 켜게 하려면** `config/robots.yaml`의 `ssh:`에 `pinky@<로봇 IP>`를 넣고 PC에서 `ssh-copy-id pinky@<로봇 IP>` (비밀번호 없이 키로 접속돼야 함). 비워 두면 실행 탭이 로봇에서 칠 명령만 보여 줌.
 3. **캘리브레이션 탭**(로봇마다): 오도메트리(직진 1 m 줄자 실측 → `wheel_radius`, 720° 회전 → `wheel_separation`) · 카메라(8×6 체커보드 25 mm) · IMU. 결과는 `calibration/<로봇>/pinky_calibration.yaml` — bringup을 저장된 값으로 다시 켬.
 4. **지도**: 실물 카페를 만든 뒤 SLAM(로봇 domain에서 `ros2 launch pinky_navigation map_building.launch.xml`)으로 지도를 만들고 픽업존 · 서빙 위치를 실측해 `cafe_layout.yaml`에 맞춤 (`generate`). 그 전에는 시뮬 지도(`maps/cafe.yaml`)로 시험.
