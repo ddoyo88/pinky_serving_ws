@@ -25,6 +25,7 @@ class OverheadCamera:
         self.size = (int(cfg.get('width', 1280)), int(cfg.get('height', 720)))
         self.fps_wanted = int(cfg.get('fps', 30))
         self.rotate = int(cfg.get('rotate', 0)) % 360          # 0 / 90 / 180 / 270: how it is mounted
+        self.fourcc = str(cfg.get('fourcc', 'MJPG'))[:4]      # MJPG (webcams) / YUYV (RealSense colour)
         self.lock = threading.Lock()
         self.frame, self.seq = None, 0
         self.state, self.error = 'off', ''
@@ -52,7 +53,7 @@ class OverheadCamera:
                 self.state, self.error = 'error', f'{self.device} 열 수 없음 (다른 프로그램이 쓰는 중?)'
                 time.sleep(RETRY_S)
                 continue
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))     # 1280×720 30 fps needs MJPG
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))   # webcams: 1280×720 30 fps needs MJPG
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
             cap.set(cv2.CAP_PROP_FPS, self.fps_wanted)
@@ -91,7 +92,8 @@ class OverheadCamera:
 
     def state_dict(self):
         return {'id': self.id, 'name': self.name, 'area': self.area, 'device': self.device, 'state': self.state,
-                'error': self.error, 'fps': round(self.fps, 1), 'res': self.res, 'rotate': self.rotate}
+                'error': self.error, 'fps': round(self.fps, 1), 'res': self.res, 'rotate': self.rotate,
+                'fourcc': self.fourcc}
 
 
 class OverheadCameras:

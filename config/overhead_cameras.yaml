@@ -2,17 +2,20 @@
 # 카페(1370 × 960)를 반씩 나눠 한 대씩 거치. 한 대만 있으면 다른 쪽은 '연결 안 됨'으로 보임.
 # device: /dev/v4l/by-id/... 를 쓰면 어느 USB 포트에 꽂아도 같은 카메라 (ls -l /dev/v4l/by-id/).
 #         /dev/video2 처럼 번호로 써도 되지만 꽂는 순서에 따라 바뀜. 숫자만 쓰면 OpenCV 번호.
-# width/height/fps: 카메라가 지원하는 값 (v4l2-ctl -d /dev/video2 --list-formats-ext). MJPG로 엶.
+# width/height/fps/fourcc: 카메라가 지원하는 값 (v4l2-ctl -d /dev/videoN --list-formats-ext). fourcc 기본 MJPG.
 # rotate: 거치 방향 보정 0 / 90 / 180 / 270 (시계 방향)
 cameras:
   - id: cam1
     name: 상부 카메라 1
     area: 왼쪽 절반 (픽업존 · T1 · T2 · T3 쪽)
-    device: /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0   # HCAM0, 1280×720 MJPG 30 fps
+    # Intel RealSense D455f 컬러 (USB 3 필요). 1280×800 = 센서 전체(가장 넓음, 16:10), 640×480은 좌우가 잘림
+    device: /dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_455f_Intel_R__RealSense_TM__Depth_Camera_455f_261643060666-video-index0
+    fourcc: YUYV
     width: 1280
-    height: 720
+    height: 800
     fps: 30
     rotate: 0
+    # 예전 웹캠 HCAM0: device /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0, fourcc MJPG, 1280×720
   - id: cam2
     name: 상부 카메라 2
     area: 오른쪽 절반 (T4 · T5 · U턴 쪽)
