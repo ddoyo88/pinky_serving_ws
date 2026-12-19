@@ -29,6 +29,7 @@ from rclpy.signals import SignalHandlerOptions
 from . import cafe_map
 from .service import Service
 from .startup import Startup
+from .overhead import OverheadCameras
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
@@ -70,6 +71,7 @@ class Fleet:
         self.data_dir = data_dir
         self.service = Service(self)
         self.startup = Startup(self)
+        self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / 'overhead_cameras.yaml')
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -115,6 +117,7 @@ class Fleet:
         fleet['traffic'] = self.traffic.state()
         fleet['service'] = self.service.state()
         fleet['startup'] = self.startup.snapshot()
+        fleet['overhead'] = self.overhead.state()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -254,7 +257,8 @@ class Fleet:
             self.get(rid).estop()
 
     def shutdown(self):
-        n = self.procs.stop_all(wait=True)       # processes the dashboard started go down with it
+        self.overhead.stop()
+        n = self.procs.stop_all(wait=True)      # processes the dashboard started go down with it
         if n:
             print(f'[pinky_dashboard] {n}개 프로세스 정지')
         for node in self.nodes.values():
@@ -338,6 +342,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, FLEET.snapshot())
             if url.path == '/api/camera/stream':
                 return self.mjpeg(FLEET.get(q.get('robot', '')), int(q.get('w', 960)))
+            if url.path == '/api/overhead/stream':      # ceiling camera (USB on this PC), ?id=cam1&w=960
+                cam = FLEET.overhead.get(q.get('id', ''))
+                return self.mjpeg_src(lambda: cam.seq, lambda: cam.jpeg(int(q.get('w', 960))))
+            if url.path == '/api/overhead/snapshot':
+                jpg = FLEET.overhead.get(q.get('id', '')).jpeg(int(q.get('w', 1280)))
+                return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
             if url.path == '/api/camera/snapshot':
                 jpg = FLEET.get(q.get('robot', '')).preview_jpeg(int(q.get('w', 960)))
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
@@ -375,6 +385,29 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f'data: {data}\n\n'.encode())
             self.wfile.flush()
             time.sleep(0.2)
+
+    def mjpeg_src(self, seq, jpeg):
+        """MJPEG from any source: seq() changes on a new frame, jpeg() gives it (or None)."""
+        boundary = 'pinkyframe'
+        self.send_response(200)
+        self.send_header('Content-Type', f'multipart/x-mixed-replace; boundary={boundary}')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        last = -1
+        while FLEET.ok():
+            now = seq()
+            if now == last:
+                time.sleep(0.02)
+                continue
+            last = now
+            jpg = jpeg()
+            if jpg is None:
+                time.sleep(0.3)
+                continue
+            self.wfile.write(f'--{boundary}\r\nContent-Type: image/jpeg\r\n'
+                             f'Content-Length: {len(jpg)}\r\n\r\n'.encode() + jpg + b'\r\n')
+            self.wfile.flush()
+            time.sleep(0.05)
 
     def mjpeg(self, node, width):
         boundary = 'pinkyframe'

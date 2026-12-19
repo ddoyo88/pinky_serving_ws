@@ -403,8 +403,33 @@ $('mon-side').addEventListener('click', (e) => {
   }
   if (b.dataset.navcancel) act(b, () => api('/api/nav/cancel', { robot: b.dataset.navcancel }), `${robotName(b.dataset.navcancel)} 이동 취소`);
 });
+// 상부 카메라: rebuilt only when the list / states change; streams only while 관제 is open
+let ohcSig = '';
+function renderOverhead(s) {
+  const cams = (s.fleet && s.fleet.overhead) || [];
+  $('ohc-card').hidden = !cams.length;
+  const sig = cams.map((c) => `${c.id}:${c.state}`).join('|');
+  if (sig !== ohcSig) {
+    ohcSig = sig;
+    $('ohc-grid').innerHTML = cams.map((c) => `<div class="ohc-cam">
+      <div class="bar"><b>${esc(c.name)}</b><span class="tag">${esc(c.area || '')}</span>
+        <span class="ohc-st ${c.state === 'ok' ? 'ok' : 'bad'}">${c.state === 'ok' ? '연결됨' : c.state === 'missing' ? '연결 안 됨' : '오류'}</span>
+        <span class="muted small" id="ohc-info-${c.id}"></span></div>
+      ${c.state === 'ok' ? `<img data-ohc="${c.id}" alt="${esc(c.name)}">` : `<div class="none">${esc(c.error || '')}</div>`}
+    </div>`).join('');
+  }
+  cams.forEach((c) => {
+    const el = $(`ohc-info-${c.id}`);
+    if (el) el.textContent = c.state === 'ok' ? `${c.res ? c.res.join('×') : ''} · ${c.fps} fps` : '';
+  });
+  updateMonitorStreams();
+}
 function updateMonitorStreams() {
   const on = currentPage() === 'monitor';
+  document.querySelectorAll('[data-ohc]').forEach((img) => {
+    const want = on ? `/api/overhead/stream?id=${encodeURIComponent(img.dataset.ohc)}&w=960` : '';
+    if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
+  });
   document.querySelectorAll('[data-mcam]').forEach((img) => {
     const want = on ? `/api/camera/stream?robot=${encodeURIComponent(img.dataset.mcam)}&w=360` : '';
     if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
@@ -413,6 +438,7 @@ function updateMonitorStreams() {
 let monSig = '';
 function renderMonitor(s) {
   drawMap(s);
+  renderOverhead(s);
   // strip: one line per robot + robot-to-robot distance
   const items = s.robots.map((r) => {
     const n = r.monitor.nav;
