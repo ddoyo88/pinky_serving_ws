@@ -195,7 +195,8 @@ class Service:
         with self.lock:
             robots = {rid: {**self.state_of(rid), 'running': self.fleet.procs.running(rid, 'serve_tour')}
                       for rid in self.fleet.order}
-            return {'robots': robots, 'tables': sorted(self.sides),
+            info = self.fleet.map['info'] if self.fleet.map else {}
+            return {'robots': robots, 'tables': sorted(self.sides), 'oneway': bool(info.get('oneway')),
                     'own': {z: self.own_tables(z) for z in self.zones},
                     'sides': {t: [{'side': s, 'return': r, 'stop': st} for s, r, st in o] for t, o in self.sides.items()},
                     'trips': [dict(t) for t in self.trips[-KEEP:]],
@@ -233,7 +234,7 @@ class Service:
             trip['leave'] = trip['leave'] or st.get('left') or now
             if st.get('taken') is not None:
                 trip['taken'] = bool(st['taken'])
-        elif s in ('idle', 'failed'):
+        elif s in ('idle', 'queued', 'failed'):       # one-way loop: a trip ends in the waiting zone
             trip.update(end=now, result='done' if s == 'idle' else 'failed', note=st.get('note', ''))
             del self.open[rid]
             self.save(trip)

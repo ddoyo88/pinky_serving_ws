@@ -6,8 +6,8 @@
 # 로봇(라즈베리파이)에서는:  export ROS_DOMAIN_ID=<domain_id>  후 bringup.
 # namespace 방식으로 바꾸려면 domain_id 를 같게 하고 namespace 에 '/pinky1' 처럼 넣으면 됩니다.
 #
-# start_pose: 시뮬 시작 위치이자 Nav2(AMCL) 초기 위치 (config/poses.yaml 이름) — 픽업존 pickup_1 / pickup_2.
-#             그 뒤로는 픽업존이 로봇마다 고정이 아님 (서빙 뒤 나온 쪽의 빈 픽업존).
+# start_pose: 시뮬 시작 위치이자 Nav2(AMCL) 초기 위치 (config/poses.yaml 이름) — 일방통행 카페(2026-12-19):
+#             한 대는 픽업존 pickup_1, 한 대는 그 위 대기존 wait_1. 그 뒤로는 루프를 돌며 대기존 → 픽업존 순서.
 # ssh: 대시보드 실행 탭의 '실물 bringup' 이 접속할 곳 (예: pinky@192.168.0.11). 비밀번호 없이 키로
 #      접속되어야 함 (ssh-copy-id). 비워 두면 명령만 보여 줌.
 robots:
@@ -16,12 +16,12 @@ robots:
     domain_id: 11
     namespace: ''
     color: '#ff5fa2'
-    start_pose: pickup_1      # 팔 아래쪽
+    start_pose: pickup_1      # 픽업존 (두산 팔 앞)
     ssh: ''
   - id: serving2
     name: 서빙 2
     domain_id: 12
     namespace: ''
     color: '#4fb3ff'
-    start_pose: pickup_2      # 팔 위쪽
+    start_pose: wait_1        # 픽업 대기존 (픽업존 바로 위)
     ssh: ''

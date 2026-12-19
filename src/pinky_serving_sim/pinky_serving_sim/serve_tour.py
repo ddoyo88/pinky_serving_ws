@@ -39,7 +39,7 @@ from rclpy.time import Time
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
-TABLES = ['T1', 'T2', 'T3', 'T4', 'T5']
+TABLES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']
 TURN_OUT = 0.20        # m east of a pickup pose: where a robot turns when it leaves / before it backs into a pickup zone.
                        # Further east (the aisle west end, x ~0.50) leaves ~0 mm to the middle chairs when spinning;
                        # here 54 mm, and the circle only sweeps that pickup zone itself (empty then).
@@ -230,6 +230,170 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             note='' if r == 'ok' else 'parking failed')
 
 
+def service_oneway(a, data, nav, follow, where, free_wait, publish_route):
+    """서빙 운영 on the one-way loop (poses.yaml `oneway`, cafe_layout.yaml loop.mode oneway).
+
+    pickup_1 (facing south, under the arm) --drink--> along the loop to the table's stop --taken / 60 s--> on
+    along the loop to wait_1 (the waiting zone above the pickup zone) --pickup_1 free--> down into pickup_1.
+    Same topics as service(); states: idle (in pickup_1, ready for a drink) / to_table / at_table / returning /
+    queued (in wait_1) / moving (wait_1 -> pickup_1) / failed. The robot ahead on the loop is never passed:
+    the dashboard holds this one (traffic/hold) while the gap along the loop is short, and follow() waits.
+    """
+    ow = data['oneway']
+    path, stops = [tuple(p) for p in ow['path']], ow['stops']
+    serves = data.get('serves') or {}
+    qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    inbox = {'tray/loaded': None, 'tray/taken': None}
+    for topic in inbox:
+        nav.create_subscription(String, topic, lambda m, t=topic: inbox.__setitem__(t, m.data), qos)
+    state_pub = nav.create_publisher(String, 'service/state', qos)
+    tables = sorted({t for st, t in serves.items() if st in stops})
+
+    def say(state, **kw):
+        kw.update(state=state, t=time.time())
+        state_pub.publish(String(data=json.dumps(kw, ensure_ascii=False)))
+        print(f'  [{state}] ' + ' '.join(f'{k}={v}' for k, v in kw.items() if k not in ('state', 't')), flush=True)
+
+    def spin(sec=0.05):
+        rclpy.spin_once(nav, timeout_sec=sec)
+
+    for _ in range(20):                                   # latched messages from before we started: already done
+        spin()
+    seen = dict(inbox)
+
+    def new(topic):
+        if inbox[topic] is not None and inbox[topic] != seen[topic]:
+            seen[topic] = inbox[topic]
+            try:
+                return json.loads(inbox[topic] or '{}')
+            except ValueError:
+                return {}
+        return None
+
+    def on_loop():
+        """index of the path point nearest the robot (None = off the loop)"""
+        me = where()
+        if not me:
+            return None
+        k = min(range(len(path)), key=lambda i: math.hypot(path[i][0] - me[0], path[i][1] - me[1])
+                + (0.5 if abs(math.atan2(math.sin(path[i][2] - me[2]), math.cos(path[i][2] - me[2]))) > 1.2 else 0.0))
+        return k if math.hypot(path[k][0] - me[0], path[k][1] - me[1]) < 0.12 else None
+
+    def at(name):
+        me = where()
+        return bool(me) and math.hypot(me[0] - path[stops[name]][0], me[1] - path[stops[name]][1]) < 0.08
+
+    def drive(to, label):
+        """along the loop from where the robot is to stop `to` (forwards only)"""
+        settle = time.monotonic() + 1.5                   # just stopped: let the local costmap catch up first
+        while time.monotonic() < settle:                  # (a new path at once is refused: "collision ahead")
+            spin(0.05)
+        k0, k1 = on_loop(), stops[to]
+        if k0 is None:
+            return 'failed'
+        if (k0 - k1) % len(path) <= 10:                   # there already (or just past it): not once more round
+            return 'ok'
+        def span(a):
+            return (path[a:k1 + 1] if k1 >= a else path[a:] + path[:k1 + 1]) + \
+                [path[(k1 + j) % len(path)] for j in range(1, 6)]   # ~10 cm on: stopped by stop_at, not the goal
+        pts = span(k0)
+        if len(pts) < 7:
+            return 'ok'
+        goal = path[k1]
+        publish_route([(p[0], p[1]) for p in pts[::5]] + [pts[-1][:2]])
+        for attempt in range(6):
+            t0 = time.monotonic()
+            r = follow(pts, Clock0(), label, stop_at=goal)
+            if r == 'ok' or time.monotonic() - t0 > 5.0 or attempt == 5:
+                break
+            # refused at once ("collision ahead"): usually a stale mark where the other robot stood (e.g. in the
+            # pickup zone right in front, too close for the lidar to clear). Clear the local costmap, try again;
+            # the collision monitor still stops it for anything real.
+            print(f'  {label}: refused at once — clearing the local costmap, retry {attempt + 1} '
+                  f'(at {where()}, path {pts[0]} -> {pts[-1]}, {len(pts)} points)', flush=True)
+            nav.clearLocalCostmap()
+            for _ in range(20):
+                spin(0.05)
+            k0 = on_loop()
+            if k0 is not None:
+                pts = span(k0)
+            if len(pts) < 7:
+                r = 'ok'
+                break
+        publish_route([])
+        return r
+
+    for _ in range(300):                                  # TF (AMCL map -> odom) may come a while after start
+        if where():
+            break
+        spin(0.1)
+    failed = False
+    while rclpy.ok():
+        if failed:                                        # until the robot stands in the pickup / waiting zone again
+            spin(1.0)
+            if at('pickup_1') or at('wait_1'):
+                failed = False
+            continue
+        if not where():
+            spin(0.2)
+            continue
+        if at('pickup_1'):
+            say('idle', zone='pickup_1', tables=tables)
+            msg = None
+            while rclpy.ok() and not msg:
+                spin(0.1)
+                msg = new('tray/loaded')
+            table = str(msg.get('table', ''))
+            stop = f'serve_{table}'
+            if stop not in stops:
+                say('idle', zone='pickup_1', tables=tables, note=f'unknown table {table!r}')
+                continue
+            say('to_table', table=table, stop=stop)
+            if drive(stop, 'to ' + table) != 'ok':
+                failed = True
+                say('failed', table=table, note='could not reach the table')
+                continue
+            arrived = time.time()
+            deadline = arrived + a.pickup_wait
+            say('at_table', table=table, until=deadline)
+            new('tray/taken')                             # only a pickup after arriving counts
+            taken = False
+            while time.time() < deadline:
+                spin(0.1)
+                if new('tray/taken') is not None:
+                    taken = True
+                    break
+            say('returning', table=table, taken=taken, arrived=arrived, left=time.time(), claim='wait_1')
+            if drive('wait_1', 'to the waiting zone') != 'ok':
+                failed = True
+                say('failed', table=table, note='could not reach the waiting zone')
+                continue
+            say('queued', zone='wait_1', table=table, taken=taken)
+        elif at('wait_1') or on_loop() is not None:
+            if not at('wait_1'):                          # started somewhere on the loop: round to the waiting zone
+                say('returning', claim='wait_1')
+                if drive('wait_1', 'to the waiting zone') != 'ok':
+                    failed = True
+                    say('failed', note='could not reach the waiting zone')
+                    continue
+            say('queued', zone='wait_1')
+            said = False
+            while rclpy.ok() and free_wait['v'] is not None and 'pickup_1' not in free_wait['v']:
+                if not said:
+                    print('  pickup_1 taken: waiting in wait_1', flush=True)
+                    said = True
+                spin(0.1)
+            for _ in range(3):
+                spin(0.05)
+            say('moving', zone='pickup_1', claim='pickup_1')
+            if drive('pickup_1', 'into the pickup zone') != 'ok':
+                failed = True
+                say('failed', note='could not reach the pickup zone')
+        else:
+            failed = True
+            say('failed', note='not on the loop — put the robot in the pickup or waiting zone')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stops', nargs='+', default=None, help='default: every table, back to a pickup zone after each')
@@ -405,18 +569,32 @@ def main():
             if r != 'held':
                 return r
 
-    def follow(pts, clock, label):
-        """FollowPath (UTurn controller); after a hold, again from the path point nearest the robot."""
+    def follow(pts, clock, label, stop_at=None):
+        """FollowPath (UTurn controller); after a hold, again from the path point nearest the robot.
+        stop_at (x, y, yaw): stop as soon as the robot has passed that pose along its heading (the path runs a
+        little further) — the 5 cm goal tolerance alone is missed with a few cm sideways error, and then the
+        controller circles back to the goal behind it."""
         rest = pts
+        passed = {'v': False}
+
+        def check():
+            me = where()
+            if stop_at and me and not passed['v'] and math.hypot(me[0] - stop_at[0], me[1] - stop_at[1]) < 0.15 and \
+                    (me[0] - stop_at[0]) * math.cos(stop_at[2]) + (me[1] - stop_at[1]) * math.sin(stop_at[2]) >= -0.005:
+                passed['v'] = True
+                nav.cancelTask()
         while True:
             clock.held += wait_release()
             me = where()
             if me:
                 k = min(range(len(rest)), key=lambda i: math.hypot(rest[i][0] - me[0], rest[i][1] - me[1]))
                 rest = rest[k:]
-            if len(rest) < 2:
+            check()
+            if len(rest) < 2 or passed['v']:
                 return 'ok'
-            r = run(lambda: nav.followPath(path_msg(nav, rest), controller_id='UTurn'), clock)
+            r = run(lambda: nav.followPath(path_msg(nav, rest), controller_id='UTurn'), clock, tick=check)
+            if passed['v']:
+                return 'ok'
             if r != 'held':
                 return r
             print(f'  {label}: held on the path — waiting', flush=True)
@@ -600,6 +778,9 @@ def main():
         legs.append((name, 'goal', name))
         if name in exits:
             legs.append((f'exit_{name[6:]}', 'exit', exits[name]))
+    if a.service and data.get('oneway'):
+        service_oneway(a, data, nav, follow, where, free_wait, publish_route)
+        return
     if a.service:
         service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, where, before_then, free_wait,
                 publish_route)

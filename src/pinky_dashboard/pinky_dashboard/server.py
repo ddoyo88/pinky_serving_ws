@@ -159,6 +159,8 @@ class Fleet:
     def free_pickup(self, node):
         """Pickup zones not taken by another robot (standing in it, or its goal / tour ends there).
         Pickup zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
+        if self.map and self.map['info'].get('oneway'):
+            return self.free_pickup_oneway(node)
         free = []
         rects = [self.zone(n) for n in self.pickup_zones()]
         inside = lambda p, r, m=0.05: p and r and r[0] - m <= p[0] <= r[2] + m and r[1] - m <= p[1] <= r[3] + m  # noqa: E731
@@ -183,6 +185,27 @@ class Fleet:
                     taken = True
                 svc = getattr(other, 'service', None) or {}    # 서빙 운영: on its way back to this zone
                 if svc.get('claim') == name and svc.get('state') in ('returning', 'moving') \
+                        and self.procs.running(other.robot['id'], 'serve_tour'):
+                    taken = True
+            if not taken:
+                free.append(name)
+        return free
+
+    def free_pickup_oneway(self, node):
+        """One-way loop: the pickup zone is free when no other robot stands in it or is driving into it
+        (from the waiting zone). Leaving it, a robot is out once its pose has left the zone rectangle."""
+        free = []
+        for name in self.pickup_zones():
+            r = self.zone(name)
+            taken = False
+            for other in self.nodes.values():
+                if other is node or not r:
+                    continue
+                p = other.map_pose()
+                if p and r[0] - 0.03 <= p[0] <= r[2] + 0.03 and r[1] - 0.03 <= p[1] <= r[3] + 0.03:
+                    taken = True
+                svc = getattr(other, 'service', None) or {}
+                if svc.get('claim') == name and svc.get('state') == 'moving' \
                         and self.procs.running(other.robot['id'], 'serve_tour'):
                     taken = True
             if not taken:

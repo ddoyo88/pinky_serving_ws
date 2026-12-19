@@ -62,7 +62,7 @@ def setup(context):
             actions.append(TimerAction(period=4.0, actions=[GroupAction(scoped=True, actions=[
                 domain, IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(str(PKG / 'launch' / 'cafe_nav.launch.py')),
-                    launch_arguments={'start_pose': robot.get('start_pose', 'pickup_1'), 'yaw': '0.0',
+                    launch_arguments={'start_pose': robot.get('start_pose', 'pickup_1'),
                                       'use_sim_time': 'true'}.items())])]))
         print(f"[cafe_sim_two] {robot['name']} ({robot['id']}): ROS_DOMAIN_ID={robot['domain_id']} "
               f"start={robot.get('start_pose', 'pickup_1')}")

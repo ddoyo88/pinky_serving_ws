@@ -343,7 +343,7 @@ def load_robots(path):
     out = []
     for r in robots:
         p = poses[r.get('start_pose', 'pickup_1')]
-        out.append(dict(r, prefix=r['id'] + '_', spawn=(p['x'], p['y'], 0.0)))   # always facing +x (like cafe_sim)
+        out.append(dict(r, prefix=r['id'] + '_', spawn=(p['x'], p['y'], float(p['yaw']))))   # pose yaw (one-way cafe: facing south)
     return out
 
 

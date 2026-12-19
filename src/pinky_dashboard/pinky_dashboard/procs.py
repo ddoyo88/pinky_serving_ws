@@ -160,8 +160,7 @@ class ProcessManager:
         elif item == 'nav2':
             cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_nav.launch.py', f'start_pose:={pose}',
                    f'use_sim_time:={str(sim_on).lower()}']
-            if sim_on:
-                cmd.append('yaw:=0.0')          # cafe_sim spawns facing +x whatever the pose yaw is
+            # the shared two-robot sim (multi_sim) spawns each robot with its start pose's yaw: AMCL takes the pose yaw
         elif item == 'rviz':
             cmd = ['ros2', 'launch', 'pinky_navigation', 'gz_nav2_view.launch.xml',
                    f'use_sim_time:={str(sim_on)}']

@@ -85,7 +85,8 @@ class Startup:
             for r in rids:
                 if not procs.running(r, 'serve_tour'):
                     self.fleet.service.start(r)
-            self.wait_for(lambda: [name(r) for r in rids if self.fleet.service.state_of(r).get('state') != 'idle'],
+            self.wait_for(lambda: [name(r) for r in rids                 # one-way loop: one waits in the waiting zone
+                                   if self.fleet.service.state_of(r).get('state') not in ('idle', 'queued')],
                           60.0, 'service', '픽업존 대기')
             self.step('service', 'ok')
         except Exception as error:

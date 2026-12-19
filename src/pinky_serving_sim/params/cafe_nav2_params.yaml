@@ -40,7 +40,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.173, y: 0.277, z: 0.0, yaw: 0.000}  # cafe: pickup_1 pose = default spawn (generate.py)
+    initial_pose: {x: 0.170, y: 0.362, z: 0.0, yaw: -1.571}  # cafe: pickup_1 pose = default spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
@@ -152,7 +152,7 @@ controller_server:
       inflation_cost_scaling_factor: 3.0
       approach_velocity_scaling_dist: 0.1
       min_approach_linear_velocity: 0.04
-      use_collision_detection: true
+      use_collision_detection: false   # cafe one-way loop: stale costmap marks near the lane refused every start ("collision ahead"); the lidar collision monitor (footprint + 5 mm) stops it instead
       max_allowed_time_to_collision_up_to_carrot: 1.0
       max_robot_pose_search_dist: 0.5
       transform_tolerance: 0.2
@@ -257,14 +257,10 @@ local_costmap:
         cost_scaling_factor: 3.0
         inflation_radius: 0.15
       voxel_layer:
-        plugin: "nav2_costmap_2d::VoxelLayer"
+        # cafe: 2D ObstacleLayer (name kept). With the voxel layer, marks of the other robot where it had stood
+        # (e.g. the pickup zone right in front of the waiting zone) stayed and blocked FollowPath ("collision ahead")
+        plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
-        publish_voxel_map: True
-        origin_z: 0.0
-        z_resolution: 0.05
-        z_voxels: 16
-        max_obstacle_height: 2.0
-        mark_threshold: 0
         observation_sources: scan
         scan:
           topic: /scan

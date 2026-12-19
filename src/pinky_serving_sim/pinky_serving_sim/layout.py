@@ -42,6 +42,7 @@ class Layout:
     west_margin: float = 0.0                     # turning room at the loop's west end (chairs, wall), m
     yield_spots: dict = field(default_factory=dict)  # name -> pocket by an east-row table (traffic: give way there)
     lanes: dict = field(default_factory=dict)        # one-robot sections (aisles, east passage): [x0, y0, x1, y1]
+    oneway: dict = field(default_factory=dict)       # loop.mode oneway: {'path': [[x, y, yaw]...], 'stops': {pose: index}, ...}
     raw: dict = field(default_factory=dict)
 
 
@@ -77,10 +78,13 @@ def load(path=LAYOUT):
     tray_off, tray_x, tray_y = tb['x'], tb['length'], tb['width']
     serve_gap = mm(r['serve_gap'])
 
+    oneway = c.get('loop', {}).get('mode') == 'oneway'
     for name, t in c['tables'].items():
         cx, cy = map(mm, t['center'])
         out.tables[name] = (cx, cy)
         b.append(Box(f'{name}_table', (cx, cy, tz / 2), (tx, ty, tz), CARDBOARD))
+        if oneway:
+            continue                                  # serving stops on the one-way loop: oneway_loop()
         for side, d in ((('L', -1), ('R', 1)) if chairs else ()):
             seat_x = cx + d * (tx / 2 + gap + sx / 2)
             b.append(Box(f'{name}_chair{side}_seat', (seat_x, cy, sz / 2), (sx, sy, sz), CHAIR))
@@ -106,11 +110,14 @@ def load(path=LAYOUT):
         x0, y0, x1, y1 = map(mm, z[name]['rect'])
         b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
                      tuple(z[name]['color']), collide=False, alpha=0.6))
-    loop_routes(out, c, tx, gap + sx)
+    if oneway:
+        oneway_loop(out, c)
+    else:
+        loop_routes(out, c, tx, gap + sx)
 
     # pickup_*: parked facing east, tray rear wall_gap from the west wall (under the arm)
     foot_back = -tray_off + tray_x / 2            # base -> tray rear edge
-    for name in sorted(n for n in z if n.startswith('pickup')):      # one parking spot per robot
+    for name in sorted(n for n in z if n.startswith('pickup') and not oneway):      # one parking spot per robot
         wx0, wy0, wx1, wy1 = map(mm, z[name]['rect'])
         out.poses[name] = (wx0 + mm(r['wall_gap']) + foot_back, (wy0 + wy1) / 2, 0.0)
 
@@ -122,6 +129,84 @@ def load(path=LAYOUT):
           Box('doosan_link2', (ax + 0.12, ay, 0.48), (0.30, 0.07, 0.07), grey, collide=False),
           Box('doosan_gripper', (ax + 0.27, ay, 0.42), (0.04, 0.06, 0.12), (0.2, 0.3, 0.6), collide=False)]
     return out
+
+
+def oneway_loop(out, c):
+    """One-way loop (2026-12-19): the pickup zone is a vertical lane by the west wall under the arm, the waiting
+    zone right above it. Robots face south there. Loaded, a robot drives down, turns east into the lower aisle,
+    U-turns up round the middle row's east table, comes back west along the upper aisle and turns down into the
+    waiting zone; from there it moves down into the pickup zone when that is free. Every trip is the same loop
+    (no reversing, no spinning, no passing) — two robots just keep a gap along it (pinky_dashboard traffic).
+
+    Serving stops: on the loop where the tray (behind the body) is beside the table — lower aisle (driving east)
+    for tables with aisle 'lo', upper aisle (driving west) for 'hi'. The tray sits between two rows there, so one
+    stop serves the table on either side (e.g. T2 and T3)."""
+    L = c['loop']
+    ty = mm(c['furniture']['table']['size'][1])
+    rows = sorted({cy for _, cy in out.tables.values()})
+    lo, mid, hi = rows
+    alo, ahi = ((lo + ty / 2) + (mid - ty / 2)) / 2, ((mid + ty / 2) + (hi - ty / 2)) / 2
+    xw, rc, R, xc = mm(L['lane_x']), mm(L['corner_radius']), mm(L['uturn_radius']), mm(L['uturn_x'])
+    fp = footprint(c)
+    front, rear = max(p[0] for p in fp), -min(p[0] for p in fp)
+    y_pick = alo + rc                                     # pickup pose: end of the straight down, cup holder under the arm
+    y_wait = y_pick + rear + front + mm(L.get('queue_gap', 40))
+    step = 0.02
+    pts = []
+
+    def line(a, b):
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        if d < 1e-6:
+            return
+        n, yaw = max(1, round(d / step)), math.atan2(b[1] - a[1], b[0] - a[0])
+        pts.extend((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, yaw) for k in range(n))
+
+    def arc(cx, cy, r, a0, a1):                           # counter-clockwise (a1 > a0)
+        n = max(2, round((a1 - a0) * r / step))
+        for k in range(n):
+            a = a0 + (a1 - a0) * k / n
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a), math.atan2(math.sin(a + math.pi / 2), math.cos(a + math.pi / 2))))
+
+    line((xw, y_pick), (xw, alo + rc))                    # (zero length: the pickup pose is where the corner starts)
+    arc(xw + rc, alo + rc, rc, math.pi, 1.5 * math.pi)    # down -> east
+    line((xw + rc, alo), (xc, alo))                       # lower aisle
+    arc(xc, mid, R, -math.pi / 2, math.pi / 2)            # U-turn up round the middle row's east end
+    line((xc, ahi), (xw + rc, ahi))                       # upper aisle
+    arc(xw + rc, ahi - rc, rc, math.pi / 2, math.pi)      # west -> down
+    line((xw, ahi - rc), (xw, y_wait))                    # (zero length when the waiting pose is at the corner's end)
+    line((xw, y_wait), (xw, y_pick))                      # waiting zone -> pickup zone
+    path = [[round(x, 4), round(y, 4), round(yaw, 4)] for x, y, yaw in pts]
+    out.poses['pickup_1'] = (xw, y_pick, -math.pi / 2)
+    out.poses['wait_1'] = (xw, y_wait, -math.pi / 2)
+
+    def index(x, y, yaw):
+        return min(range(len(path)), key=lambda i: math.hypot(path[i][0] - x, path[i][1] - y)
+                   + (1.0 if abs(math.atan2(math.sin(path[i][2] - yaw), math.cos(path[i][2] - yaw))) > 0.6 else 0.0))
+
+    stops = {'pickup_1': 0, 'wait_1': index(xw, y_wait, -math.pi / 2)}
+    tb = tray_box(c)
+    marks = set()
+    for name, t in c['tables'].items():
+        cx, _ = out.tables[name]
+        up = t.get('aisle', 'lo') == 'hi'
+        yaw = math.pi if up else 0.0
+        k = index(cx + tb['x'] if up else cx - tb['x'], ahi if up else alo, yaw)   # tray centred on the table
+        x, y, yaw = path[k]
+        out.poses[f'serve_{name}'] = (x, y, yaw)
+        out.serves[f'serve_{name}'] = name
+        stops[f'serve_{name}'] = k
+        tx = x + math.cos(yaw) * tb['x']
+        if (round(tx, 3), round(y, 3)) not in marks:
+            marks.add((round(tx, 3), round(y, 3)))
+            out.boxes.append(Box(f'{name}_serve_mark', (tx, y, 0.001), (tb['length'], tb['width'], 0.002),
+                                 PINK, collide=False, alpha=0.8))
+    seg = [0.0]
+    for a, b in zip(path, path[1:]):
+        seg.append(seg[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    length = seg[-1] + math.hypot(path[0][0] - path[-1][0], path[0][1] - path[-1][1])
+    out.oneway = {'path': path, 'stops': dict(sorted(stops.items(), key=lambda kv: kv[1])),
+                  's': {n: round(seg[k], 3) for n, k in stops.items()}, 'length': round(length, 3),
+                  'aisles': [round(alo, 4), round(ahi, 4)]}
 
 
 def loop_routes(out, c, table_x, chair_out):

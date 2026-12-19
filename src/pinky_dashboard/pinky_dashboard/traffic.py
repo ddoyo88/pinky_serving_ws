@@ -20,6 +20,11 @@ Where they would meet decides what happens:
   In the open west side (pickup zones, aisle mouths): there is room to pass, so the robot
   further from the meeting point just stops where it is until the other has gone by.
 
+One-way loop (poses.yaml `oneway`, 6-table cafe 2026-12-19): there is one lane and nobody meets head-on, so
+none of the above. Each robot's position is projected onto the loop (distance s along it); a robot whose
+next robot ahead on the loop is closer than FOLLOW_HOLD is held ('wait') until the gap is FOLLOW_GO again.
+The robot ahead is never held for the one behind, so two robots on the loop cannot block each other.
+
 Everything runs in the dashboard, which sees both robots (they are in different
 ROS domains, so they cannot coordinate themselves).
 """
@@ -54,6 +59,10 @@ THROUGH = 0.20        # m: a route this close to a robot's position runs through
 KIND_LABEL = {'head-on': '정면', 'crossing': '교차', 'standing': '서 있는 로봇'}
 NEAR_POCKET = 0.12    # m: the paused robot goes on once the yielder is this close to the pocket pose
 COOLDOWN = 6.0
+FOLLOW_HOLD = 0.36    # m along the loop, centre to centre (robot 0.195 long): closer = the robot behind waits
+FOLLOW_GO = 0.44      # m: ...and goes again from this gap (hysteresis: no stop-go every tick)
+PARKED_HOLD = 0.20    # m: ...but behind a robot parked in the pickup zone only this: the waiting zone is 0.235 m behind it
+OFF_LOOP = 0.15       # m: a robot further than this from the loop is not on it (not followed / not held)
 
 
 def _arc(pts):
@@ -78,7 +87,13 @@ class Traffic:
         self.poses = info.get('poses', {})
         self.lanes = info.get('lanes', {})
         self.exits = info.get('exits', {})
-        self.enabled = bool(self.spots)
+        ow = info.get('oneway') or None
+        self.oneway = None
+        if ow and ow.get('path'):
+            P = np.array(ow['path'], float)
+            S = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))))
+            self.oneway = {'P': P, 'S': S, 'L': float(ow.get('length') or S[-1])}
+        self.enabled = bool(self.spots or self.oneway)
         self.episode = None
         self.cool_until = 0.0
         self.events = collections.deque(maxlen=40)
@@ -87,7 +102,7 @@ class Traffic:
 
     # ------------------------------------------------------------------ public
     def set_enabled(self, on):
-        if on and not self.spots:
+        if on and not self.spots and not self.oneway:
             raise RuntimeError('poses.yaml 에 yield(양보 자리)가 없습니다 (generate 다시 실행)')
         self.enabled = bool(on)
         self.event('교통 정리 켬' if on else '교통 정리 끔 (진행 중인 양보는 끝까지 함)')
@@ -95,7 +110,8 @@ class Traffic:
 
     def state(self):
         e = self.episode
-        return {'enabled': self.enabled, 'available': bool(self.spots),
+        return {'enabled': self.enabled, 'available': bool(self.spots or self.oneway),
+                'mode': 'oneway' if self.oneway else 'pockets',
                 'episode': e and {'yield': e['y'].robot['id'], 'pass': e['x'].robot['id'], 'mode': e['mode'],
                                   'spot': e['spot'], 'since': e['start']},
                 'events': list(self.events)}
@@ -125,6 +141,9 @@ class Traffic:
             for n in self.fleet.nodes.values():
                 n.set_pickup_free(free(n))
         nodes = list(self.fleet.nodes.values())
+        if self.oneway:
+            self.follow_tick(nodes)
+            return
         e = self.episode
         if e and e['mode'] == 'wait' and self.enabled:    # the one it waited for is leaving now, same aisle
             pair = self.stack_pair(e['y'], e['x']) or self.stack_pair(e['x'], e['y'])
@@ -148,6 +167,51 @@ class Traffic:
                 hit = self.conflict(a, b)
                 if hit and self.begin(a, b, hit):
                     return
+
+    # ------------------------------------------------------------------ one-way loop
+    def loop_s(self, node):
+        """distance along the one-way loop of the robot's position (None = not on the loop)"""
+        p = node.map_pose()
+        if not p:
+            return None
+        P = self.oneway['P']
+        d = np.linalg.norm(P[:, :2] - np.array(p[:2]), axis=1)
+        if len(p) > 2:            # the two aisles / the two vertical bits are far apart; heading only breaks ties
+            dy = np.abs(np.arctan2(np.sin(P[:, 2] - p[2]), np.cos(P[:, 2] - p[2])))
+            d = d + np.where(dy > 1.2, 0.3, 0.0)
+        k = int(d.argmin())
+        return float(self.oneway['S'][k]) if d[k] < OFF_LOOP else None
+
+    def parked(self, node):
+        """standing in the pickup zone (its pose)"""
+        p, q = node.map_pose(), self.poses.get('pickup_1') if getattr(self, 'poses', None) else None
+        return bool(p and q and math.hypot(p[0] - q['x'], p[1] - q['y']) < 0.06)
+
+    def follow_tick(self, nodes):
+        L = self.oneway['L']
+        s = {n.robot['id']: self.loop_s(n) for n in nodes}
+        now = time.time()
+        for n in nodes:
+            me = s[n.robot['id']]
+            held = bool(n.traffic and n.traffic.get('mode') == 'follow')
+            ahead = sorted(((so - me) % L, o) for o in nodes if o is not n
+                           for so in [s[o.robot['id']]] if so is not None and me is not None
+                           and (so - me) % L > 0.01)
+            gap, other = ahead[0] if ahead else (math.inf, None)
+            limit, go = FOLLOW_HOLD, FOLLOW_GO
+            if other is not None and self.parked(other):
+                limit, go = PARKED_HOLD, PARKED_HOLD + 0.02
+            if held and (not self.enabled or me is None or gap > go):
+                with_ = n.traffic.get('with')
+                self.resume(n)
+                n.traffic = None
+                self.event(f'{n.robot["name"]} 다시 출발 ({with_} 와 간격 {gap:.2f} m)' if gap < math.inf
+                           else f'{n.robot["name"]} 다시 출발', (n,))
+            elif not held and self.enabled and gap < limit:
+                n.traffic = {'role': 'pause', 'mode': 'follow', 'with': other.robot['name'], 'since': now,
+                             '_resume': self.saved_goal(n)}
+                self.event(f'{n.robot["name"]}: 앞의 {other.robot["name"]}와 루프 간격 {gap:.2f} m → 기다림', (n,))
+                self.hold(n, 'wait')
 
     def touring(self, node):
         fleet = getattr(self, 'fleet', None)

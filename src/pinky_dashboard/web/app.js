@@ -280,11 +280,22 @@ function drawMap(s) {
     ctx.fillStyle = col; ctx.font = '600 11px system-ui';
     // pickup_1 -> 픽업 1, pickup_2 -> 픽업 2 (either robot: the free one on the side it comes out on)
     const wn = /^pickup_(\d+)$/.exec(z.name);
-    ctx.fillText(wn ? '픽업 ' + wn[1] : z.name, v.X(x0) + 4, v.Y(y1) + 13);
+    const one = MAP.oneway ? (z.name === 'wait_1' ? '대기존' : wn ? '픽업존' : null) : null;
+    ctx.fillText(one || (wn ? '픽업 ' + wn[1] : z.name), v.X(x0) + 4, v.Y(y1) + 13);
   });
   // U-turn exits (serve_tour): inner lane = usual way out, outer lane (dashed) = round the give-way pocket
   if (layers.exits) {
     const line = (pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y)))); ctx.stroke(); };
+    if (MAP.oneway && MAP.oneway.path) {       // one-way loop: dashed line + arrows in the driving direction
+      const P = MAP.oneway.path;
+      ctx.strokeStyle = '#2aa77788'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]); line(P.concat([P[0]])); ctx.setLineDash([]);
+      ctx.fillStyle = '#2aa777aa';
+      for (let k = 10; k < P.length; k += 22) {
+        const [x, y, a] = P[k]; const X = v.X(x), Y = v.Y(y), c = Math.cos(a), sn = -Math.sin(a), L = 7;
+        ctx.beginPath(); ctx.moveTo(X + c * L, Y + sn * L); ctx.lineTo(X - c * L / 2 - sn * L / 2, Y - sn * L / 2 + c * L / 2);
+        ctx.lineTo(X - c * L / 2 + sn * L / 2, Y - sn * L / 2 - c * L / 2); ctx.closePath(); ctx.fill();
+      }
+    }
     ctx.lineWidth = 1;
     Object.values(MAP.exits || {}).forEach((e) => {
       ctx.strokeStyle = '#8592a655'; ctx.setLineDash([]); if (e.inner) line(e.inner);
@@ -523,7 +534,7 @@ function cmdStops(r) {      // the tour ends in the free pickup zone on the side
 // ------------------------------------------------------------------ 서빙 운영 (drink-triggered service)
 const SVC_STATE = { idle: ['픽업존 대기', ''], waiting_cross: ['건너편 픽업존 빌 때까지', 'warn'], to_table: ['테이블로', 'ok'],
   at_table: ['음료 가져가길 기다림', 'warn'], returning: ['돌아오는 중', 'ok'], waiting_zone: ['픽업존 빌 때까지', 'warn'],
-  moving: ['픽업존 옮김', 'ok'], failed: ['실패', 'bad'] };
+  moving: ['픽업존 옮김', 'ok'], queued: ['대기존 (픽업존 빌 때까지)', ''], failed: ['실패', 'bad'] };
 let svcSig = '';
 function renderService(s) {
   const v = s.fleet.service; if (!v) return;
@@ -545,7 +556,8 @@ function renderService(s) {
     const [lbl, cls] = st.state ? (SVC_STATE[st.state] || [st.state, '']) : [st.running ? '시작 중' : '꺼짐', ''];
     q('st').textContent = lbl; q('st').className = 'tag ' + cls;
     if (st.state && st.state !== 'idle') busy += 1;
-    let where = [st.table, (st.zone || '').replace('pickup_', '픽업 ')].filter(Boolean).join(' · ');
+    const zname = (z) => (z === 'wait_1' ? '대기존' : v.oneway && z === 'pickup_1' ? '픽업존' : (z || '').replace('pickup_', '픽업 '));
+    let where = [st.table, zname(st.zone)].filter(Boolean).join(' · ');
     if (st.state === 'at_table' && st.until) where += ` · ${Math.max(0, st.until - Date.now() / 1000).toFixed(0)} s 남음`;
     if (st.note) where += ` · ${st.note}`;
     q('where').textContent = where;

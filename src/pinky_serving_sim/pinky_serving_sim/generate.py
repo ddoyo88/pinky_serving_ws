@@ -113,6 +113,11 @@ def write_poses(lay, path):
     if furn:
         text += '# furniture: exact table / chair seat / backrest outlines [x0, y0, x1, y1] (dashboard map draws them over the 1 cm grid)\n'
         data['furniture'] = furn
+    if lay.oneway:
+        text += ('# oneway: the one-way loop [x, y, yaw] every ~2 cm, from pickup_1 round to pickup_1; stops = path index of\n'
+                 '#   each named pose, s = distance along the loop (m), length = loop length (traffic keeps the gap along it)\n')
+        data['oneway'] = {k: v for k, v in lay.oneway.items() if k != 'path'}
+        data['oneway']['path'] = lay.oneway['path']
     if lay.lanes:
         text += '# lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass\n'
         data['lanes'] = lay.lanes
@@ -157,6 +162,13 @@ def draw_preview(lay, path):
         for a_, b_ in ((P['loop_west_lo'], lo), (lo, hi), (hi, P['loop_west_hi'])):
             ax.annotate('', b_[:2], a_[:2], arrowprops=dict(arrowstyle='<->', color='#2a7', lw=1.4, ls='--'))
         ax.text(lo[0] - 0.05, (lo[1] + hi[1]) / 2, 'loop', rotation=90, ha='right', va='center', fontsize=8, color='#2a7')
+    if lay.oneway:   # the one-way loop with direction arrows
+        P = lay.oneway['path']
+        ax.plot([p[0] for p in P] + [P[0][0]], [p[1] for p in P] + [P[0][1]], '--', color='#2a7', lw=1.2)
+        for k in range(10, len(P), 22):
+            x, y, yaw = P[k]
+            ax.annotate('', (x + 0.03 * math.cos(yaw), y + 0.03 * math.sin(yaw)), (x, y),
+                        arrowprops=dict(arrowstyle='->', color='#2a7', lw=1.4))
     z = lay.raw['zones']
     for name in z:
         x0, y0, x1, y1 = [v / 1000 for v in z[name]['rect']]
@@ -197,6 +209,9 @@ def main():
     if lay.routes:
         print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, turning room {lay.loop_margin * 1000:+.0f} mm · '
               f'west end x {lay.poses["loop_west_lo"][0]:.3f} m, turning room {lay.west_margin * 1000:+.0f} mm (after padding; < 0 = cannot turn)')
+    if lay.oneway:
+        print(f'one-way loop {lay.oneway["length"]:.2f} m · stops (m along it): '
+              + ', '.join(f'{n} {v:.2f}' for n, v in sorted(lay.oneway['s'].items(), key=lambda kv: kv[1])))
     print(f'world: {len(lay.boxes)} models · map {RES} m/px · poses: {", ".join(lay.poses)}')
     if not a.no_preview:
         (ws / 'docs' / 'assets').mkdir(parents=True, exist_ok=True)

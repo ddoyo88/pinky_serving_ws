@@ -28,7 +28,18 @@ def load(cfg):
     p = yaml.safe_load(poses_file.read_text()) if poses_file.exists() else {}
     furniture = [{**f, 'rect': [round(v * 1000, 1) for v in f['rect']]} for f in p.get('furniture', [])]
     stops = {k: (v['x'] * 1000, v['y'] * 1000) for k, v in p.get('poses', {}).items() if k.startswith('serve_')}
+    c['_oneway'] = [(q[0] * 1000, q[1] * 1000, q[2]) for q in (p.get('oneway') or {}).get('path', [])]
     return c, furniture, stops
+
+
+def zone_name(name, oneway=True):
+    if oneway and name in ('pickup_1', 'wait_1'):
+        return {'pickup_1': '픽업존', 'wait_1': '대기존'}[name]
+    return name.replace('pickup_', '픽업 ')
+
+
+def zcolor(z):
+    return '#%02x%02x%02x' % tuple(int(v * 255) for v in z['color']) if z.get('color') else C_ZONE
 
 
 def fmt(v):
@@ -68,12 +79,21 @@ def draw_room(ax, c, furniture, stops, labels=True):
     # pickup zones = floor tape
     for name, z in c.get('zones', {}).items():
         x0, y0, x1, y1 = z['rect']
-        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fc=C_ZONE, alpha=0.12, ec=C_ZONE, lw=1.0, ls='--', zorder=3))
+        col = zcolor(z)
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fc=col, alpha=0.12, ec=col, lw=1.0, ls='--', zorder=3))
         if labels:
-            ax.text((x0 + x1) / 2, (y0 + y1) / 2 + 22, name.replace('pickup_', '픽업 '), ha='center', va='center',
-                    fontsize=7, family=FONT, color=C_ZONE, weight='bold', zorder=6)
+            ax.text((x0 + x1) / 2, (y0 + y1) / 2 + 22, zone_name(name, bool(c.get('_oneway'))), ha='center', va='center',
+                    fontsize=7, family=FONT, color=col, weight='bold', zorder=6)
             ax.text((x0 + x1) / 2, (y0 + y1) / 2 - 22, f'{fmt(x1 - x0)}×{fmt(y1 - y0)}\n(바닥 테이프)', ha='center',
-                    va='center', fontsize=5, family=FONT, color=C_ZONE, zorder=6)
+                    va='center', fontsize=5, family=FONT, color=col, zorder=6)
+    P = c.get('_oneway') or []
+    if P:                                                # one-way loop: dashed line + arrows
+        import math
+        ax.plot([q[0] for q in P] + [P[0][0]], [q[1] for q in P] + [P[0][1]], ls='--', color='#22a06b', lw=0.8, zorder=5)
+        for k in range(10, len(P), 22):
+            x, y, a = P[k]
+            ax.annotate('', (x + 30 * math.cos(a), y + 30 * math.sin(a)), (x, y),
+                        arrowprops=dict(arrowstyle='->', color='#22a06b', lw=0.9), zorder=5)
     # the arm, outside the left wall
     arm = c.get('doosan_arm')
     if arm:
@@ -131,8 +151,8 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
         ax.text(cx, cy - 38, f'↑{fmt(T)}  ↓{fmt(B)}', ha='center', va='center', fontsize=5.6, family=FONT, zorder=7)
     for name, z in c.get('zones', {}).items():
         x0, y0, x1, y1 = z['rect']
-        ax.text((x0 + x1) / 2, (y0 + y1) / 2, name.replace('pickup_', '픽업 '), ha='center', va='center', fontsize=7,
-                family=FONT, color=C_ZONE, weight='bold', zorder=7)
+        ax.text((x0 + x1) / 2, (y0 + y1) / 2, zone_name(name, bool(c.get('_oneway'))), ha='center', va='center', fontsize=7,
+                family=FONT, color=zcolor(z), weight='bold', zorder=7)
     arm = c.get('doosan_arm')
     if arm:
         ax.text(arm['base'][0], arm['base'][1], '팔', ha='center', va='center', fontsize=6, family=FONT, color=C_ARM)
@@ -157,7 +177,11 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
     if chairs:
         legend += [(C_SEAT, '의자 ' + '×'.join(fmt(v) for v in fu['chair_seat']['size'][:2])),
                    (C_BACK, f'등받이 {fmt(fu["chair_back"]["thickness"])}')]
-    legend += [(C_ZONE, '픽업존 (바닥 테이프)'), (C_STOP, '서빙 정지 위치 (참고)')]
+    if c.get('_oneway'):
+        legend += [(zcolor(z), f'{zone_name(n)} (바닥 테이프)') for n, z in c.get('zones', {}).items()]
+        legend += [('#22a06b', '일방통행 동선 (화살표 방향)'), (C_STOP, '서빙 정지 위치 (참고)')]
+    else:
+        legend += [(C_ZONE, '픽업존 (바닥 테이프)'), (C_STOP, '서빙 정지 위치 (참고)')]
     for i, (col, text) in enumerate(legend):
         y = ly - i * 0.032
         fig.patches.append(Rectangle((lx, y - 0.009), 0.012, 0.018, fc=col, ec='#555555', lw=0.3,
@@ -191,14 +215,15 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
             continue
         L, R, B, T = walls(r, W, H)
         lc, rc = by.get(f'{name}_chairL_seat', r), by.get(f'{name}_chairR_seat', r)
-        side = tables[name].get('serve_side')
-        side = ' · '.join({'down': '아래 통로', 'up': '위 통로'}.get(v, v) for v in (side if isinstance(side, list) else [side]))
+        side = tables[name].get('serve_side') or tables[name].get('aisle')
+        side = ' · '.join({'down': '아래 통로', 'up': '위 통로', 'lo': '아래 통로 (동쪽으로)', 'hi': '위 통로 (서쪽으로)'}.get(v, v)
+                          for v in (side if isinstance(side, list) else [side]))
         cx, cy = tables[name]['center']
         rows.append([name, f'({fmt(cx)}, {fmt(cy)})', fmt(L), fmt(R), fmt(B), fmt(T)]
                     + ([fmt(lc[0]), fmt(W - rc[2])] if chairs else []) + [side])
     for name, z in c.get('zones', {}).items():
         L, R, B, T = walls(z['rect'], W, H)
-        rows.append([name.replace('pickup_', '픽업 '), f'{fmt(z["rect"][2] - z["rect"][0])}×{fmt(z["rect"][3] - z["rect"][1])} 테이프',
+        rows.append([zone_name(name, bool(c.get('_oneway'))), f'{fmt(z["rect"][2] - z["rect"][0])}×{fmt(z["rect"][3] - z["rect"][1])} 테이프',
                      fmt(L), fmt(R), fmt(B), fmt(T)] + (['', ''] if chairs else []) + ['왼쪽 벽에 붙임'])
     if arm:
         rows.append(['팔 받침', f'중심 ({fmt(arm["base"][0])}, {fmt(arm["base"][1])})', f'벽 밖 {fmt(-arm["base"][0])}', '',

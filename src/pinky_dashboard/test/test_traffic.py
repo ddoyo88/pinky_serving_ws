@@ -6,12 +6,12 @@ import numpy as np
 from pinky_dashboard.traffic import Traffic
 
 
-# positions come from the generated layout (poses.yaml), so the tests follow cafe_layout.yaml;
-# distances between the two robots stay physical (the robots are real size whatever the cafe)
+# give-way pockets: positions from the last two-aisle loop layout (5 tables, 1370×960, kept as a fixture since the
+# cafe went one-way on 2026-12-19); distances between the two robots stay physical (real robot size)
 def _poses_file():
     import pathlib
     import yaml
-    return yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim' / 'config' / 'poses.yaml').read_text())
+    return yaml.safe_load((pathlib.Path(__file__).resolve().parent / 'fixtures' / 'poses_loop_5tables.yaml').read_text())
 
 
 _P = _poses_file()['poses']
@@ -88,7 +88,7 @@ def test_arc():
 def chooser():
     import pathlib
     import yaml
-    data = yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim' / 'config' / 'poses.yaml').read_text())
+    data = _poses_file()
     t = object.__new__(Traffic)
     t.spots, t.lanes, t.poses = data['yield'], data['lanes'], data['poses']
     return t
@@ -168,5 +168,85 @@ def test_dashboard_map_carries_traffic_data():
     import pathlib
     from pinky_dashboard import cafe_map
     info = cafe_map.load(pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim')['info']
-    assert set(info['yield']) == {'yield_mid', 'yield_mid_hi'}
-    assert set(info['lanes']) == {'aisle_lo', 'aisle_hi', 'passage'}
+    ow = info['oneway']                                  # current cafe: one-way loop
+    assert ow and len(ow['path']) > 50 and ow['stops']['pickup_1'] == 0
+    assert {f'serve_T{k}' for k in range(1, 7)} <= set(ow['stops'])
+
+
+# ---------------------------------------------------------------- one-way loop (6-table cafe, 2026-12-19)
+def _oneway():
+    import pathlib
+    import yaml
+    data = yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim' / 'config' / 'poses.yaml').read_text())
+    return data['oneway'], data['poses']
+
+
+class LoopNode:
+    def __init__(self, rid, pose):
+        self.robot = {'id': rid, 'name': rid}
+        self.pose, self.traffic, self.hold_v = pose, None, ''
+        self.nav, self.nav_target = {'state': 'idle'}, None
+
+    def map_pose(self):
+        return self.pose
+
+    def set_hold(self, v):
+        self.hold_v = v
+
+    def note(self, *a):
+        pass
+
+
+def loop_manager():
+    import collections
+    ow, poses = _oneway()
+    t = object.__new__(Traffic)
+    P = np.array(ow['path'], float)
+    S = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))))
+    t.oneway, t.enabled, t.events = {'P': P, 'S': S, 'L': ow['length']}, True, collections.deque(maxlen=40)
+    t.hold = lambda n, v: n.set_hold(v)
+    t.poses = poses
+    t.fleet = type('F', (), {'procs': type('P', (), {'running': staticmethod(lambda *a: True)})()})()
+    return t, ow, poses
+
+
+def _at(poses, name):
+    p = poses[name]
+    return (p['x'], p['y'], p['yaw'])
+
+
+def test_oneway_robot_can_come_into_the_waiting_zone_behind_a_parked_one():
+    t, ow, poses = loop_manager()
+    a = LoopNode('a', _at(poses, 'pickup_1'))
+    b = LoopNode('b', tuple(ow['path'][ow['stops']['wait_1'] - 5]))   # 0.1 m before the waiting zone
+    t.follow_tick([a, b])
+    assert b.hold_v == '' and a.hold_v == ''               # the waiting zone is meant to be 0.235 m behind
+
+
+def test_oneway_held_then_released_when_the_gap_opens():
+    t, ow, poses = loop_manager()
+    k = ow['stops']['serve_T3']
+    a = LoopNode('a', tuple(ow['path'][k]))
+    b = LoopNode('b', tuple(ow['path'][k - 12]))
+    t.follow_tick([a, b])
+    assert b.hold_v == 'wait'
+    a.pose = tuple(ow['path'][ow['stops']['serve_T6']])     # a moves on
+    t.follow_tick([a, b])
+    assert b.hold_v == '' and b.traffic is None
+
+
+def test_oneway_behind_a_robot_serving_waits():
+    t, ow, poses = loop_manager()
+    k = ow['stops']['serve_T6']
+    a = LoopNode('a', tuple(ow['path'][k]))                  # standing at T6
+    b = LoopNode('b', tuple(ow['path'][k - 12]))             # ~0.24 m behind on the lower aisle
+    t.follow_tick([a, b])
+    assert b.hold_v == 'wait' and a.hold_v == ''
+
+
+def test_oneway_other_aisle_is_not_close():
+    t, ow, poses = loop_manager()
+    a = LoopNode('a', tuple(ow['path'][ow['stops']['serve_T6']]))   # lower aisle
+    b = LoopNode('b', tuple(ow['path'][ow['stops']['serve_T4']]))   # upper aisle, 0.4 m away in a straight line
+    t.follow_tick([a, b])
+    assert a.hold_v == '' and b.hold_v == ''
