@@ -344,9 +344,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.mjpeg(FLEET.get(q.get('robot', '')), int(q.get('w', 960)))
             if url.path == '/api/overhead/stream':      # ceiling camera (USB on this PC), ?id=cam1&w=960
                 cam = FLEET.overhead.get(q.get('id', ''))
-                return self.mjpeg_src(lambda: cam.seq, lambda: cam.jpeg(int(q.get('w', 960))))
+                return self.mjpeg_src(lambda: cam.seq, lambda: cam.jpeg(int(q.get('w', 960)), q.get('markers') == '1'))
             if url.path == '/api/overhead/snapshot':
-                jpg = FLEET.overhead.get(q.get('id', '')).jpeg(int(q.get('w', 1280)))
+                jpg = FLEET.overhead.get(q.get('id', '')).jpeg(int(q.get('w', 1280)), q.get('markers') == '1')
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
             if url.path == '/api/camera/snapshot':
                 jpg = FLEET.get(q.get('robot', '')).preview_jpeg(int(q.get('w', 960)))

@@ -405,6 +405,7 @@ $('mon-side').addEventListener('click', (e) => {
 });
 // 상부 카메라: rebuilt only when the list / states change; streams only while 관제 is open
 let ohcSig = '';
+document.addEventListener('change', (e) => { if (e.target && e.target.id === 'ohc-markers') updateMonitorStreams(); });
 function renderOverhead(s) {
   const cams = (s.fleet && s.fleet.overhead) || [];
   $('ohc-card').hidden = !cams.length;
@@ -416,18 +417,24 @@ function renderOverhead(s) {
         <span class="ohc-st ${c.state === 'ok' ? 'ok' : 'bad'}">${c.state === 'ok' ? '연결됨' : c.state === 'missing' ? '연결 안 됨' : '오류'}</span>
         <span class="muted small" id="ohc-info-${c.id}"></span></div>
       ${c.state === 'ok' ? `<img data-ohc="${c.id}" alt="${esc(c.name)}">` : `<div class="none">${esc(c.error || '')}</div>`}
+      ${c.aruco ? `<div class="mk small" id="ohc-mk-${c.id}"></div>` : ''}
     </div>`).join('');
   }
   cams.forEach((c) => {
     const el = $(`ohc-info-${c.id}`);
     if (el) el.textContent = c.state === 'ok' ? `${c.res ? c.res.join('×') : ''} · ${c.fps} fps` : '';
+    const mk = $(`ohc-mk-${c.id}`);
+    if (mk) mk.innerHTML = !c.aruco ? '' : (c.markers && c.markers.length
+      ? `마커 ${c.markers.length}개: ` + c.markers.map((m) => `<span class="tag">${m.id}${m.label ? ' ' + esc(m.label) : ''}</span>`).join(' ')
+      : '마커 안 보임');
   });
   updateMonitorStreams();
 }
 function updateMonitorStreams() {
   const on = currentPage() === 'monitor';
   document.querySelectorAll('[data-ohc]').forEach((img) => {
-    const want = on ? `/api/overhead/stream?id=${encodeURIComponent(img.dataset.ohc)}&w=960` : '';
+    const mk = $('ohc-markers') && $('ohc-markers').checked ? '&markers=1' : '';
+    const want = on ? `/api/overhead/stream?id=${encodeURIComponent(img.dataset.ohc)}&w=960${mk}` : '';
     if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
   });
   document.querySelectorAll('[data-mcam]').forEach((img) => {
