@@ -138,35 +138,41 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
         ax.text(arm['base'][0], arm['base'][1], '팔', ha='center', va='center', fontsize=6, family=FONT, color=C_ARM)
     # chains: x along the bottom, y on the right
     xs = sorted({v for n in tables for v in (by[f'{n}_table'][0], by[f'{n}_table'][2]) if f'{n}_table' in by})
-    chain = [0.0] + xs + [float(W)]
+    chain = sorted({0.0, *xs, float(W)})          # a table against a wall: no zero-length piece
     for a, b in zip(chain, chain[1:]):
         dim(ax, a, b, -60, True, fs=6)
     dim(ax, 0, W, -135, True, f'가로 {fmt(W)}', fs=7)
     ys = sorted({v for n in tables for v in (by[f'{n}_table'][1], by[f'{n}_table'][3]) if f'{n}_table' in by})
-    chain = [0.0] + ys + [float(H)]
-    for i, (a, b) in enumerate(zip(chain, chain[1:])):
-        dim(ax, a, b, W + 60, False, (fmt(b - a) + (' 통로' if i % 2 == 0 and 0 < i < len(chain) - 2 else '')),
-            fs=6, off=-55)
+    chain = sorted({0.0, *ys, float(H)})
+    rows_y = [(by[f'{n}_table'][1], by[f'{n}_table'][3]) for n in tables if f'{n}_table' in by]
+    for a, b in zip(chain, chain[1:]):
+        aisle = 0 < a and b < H and not any(y0 <= (a + b) / 2 <= y1 for y0, y1 in rows_y)
+        dim(ax, a, b, W + 60, False, fmt(b - a) + (' 통로' if aisle else ''), fs=6, off=-55)
     dim(ax, 0, H, -215, False, f'세로 {fmt(H)}', fs=7)
     # legend
     lx, ly = 0.77, 0.86
-    for i, (col, text) in enumerate([(C_TABLE, '테이블 ' + '×'.join(fmt(v) for v in c['furniture']['table']['size'][:2])),
-                                     (C_SEAT, '의자 ' + '×'.join(fmt(v) for v in c['furniture']['chair_seat']['size'][:2])),
-                                     (C_BACK, f'등받이 {fmt(c["furniture"]["chair_back"]["thickness"])}'),
-                                     (C_ZONE, '픽업존 (바닥 테이프)'), (C_STOP, '서빙 정지 위치 (참고)')]):
+    fu = c['furniture']
+    chairs = 'chair_seat' in fu
+    legend = [(C_TABLE, '테이블 ' + '×'.join(fmt(v) for v in fu['table']['size'][:2]) + f', 높이 {fmt(fu["table"]["size"][2])}')]
+    if chairs:
+        legend += [(C_SEAT, '의자 ' + '×'.join(fmt(v) for v in fu['chair_seat']['size'][:2])),
+                   (C_BACK, f'등받이 {fmt(fu["chair_back"]["thickness"])}')]
+    legend += [(C_ZONE, '픽업존 (바닥 테이프)'), (C_STOP, '서빙 정지 위치 (참고)')]
+    for i, (col, text) in enumerate(legend):
         y = ly - i * 0.032
         fig.patches.append(Rectangle((lx, y - 0.009), 0.012, 0.018, fc=col, ec='#555555', lw=0.3,
                                      transform=fig.transFigure, figure=fig))
         fig.text(lx + 0.018, y, text, fontsize=7, family=FONT, va='center')
-    fig.text(lx, ly - 5 * 0.032 - 0.01, '표기: ←왼쪽 벽까지  오른쪽 벽까지→\n         ↑위쪽 벽까지  ↓아래쪽 벽까지',
+    nl = len(legend)
+    fig.text(lx, ly - nl * 0.032 - 0.01, '표기: ←왼쪽 벽까지  오른쪽 벽까지→\n         ↑위쪽 벽까지  ↓아래쪽 벽까지',
              fontsize=6.5, family=FONT, va='top', color='#333333')
-    g = c['furniture']['chair_gap']
-    fig.text(lx, ly - 5 * 0.032 - 0.085,
-             f'테이블 사이: 가로 {fmt(xs[2] - xs[1]) if len(xs) > 3 else "-"}'
-             f'\n통로(세로) 폭: {fmt(ys[2] - ys[1]) if len(ys) > 3 else "-"}'
-             f'\n테이블 ~ 의자: {fmt(g)}'
-             f'\n왼쪽 열 의자 ~ 오른쪽 열 의자: '
-             f'{fmt(by["T4_chairL_seat"][0] - by["T1_chairR_seat"][2]) if "T4_chairL_seat" in by else "-"}',
+    notes = (f'테이블 사이: 가로 {fmt(xs[2] - xs[1]) if len(xs) > 3 else "-"}'
+             f'\n통로(세로) 폭: {fmt(ys[2] - ys[1]) if len(ys) > 3 else "-"}')
+    if chairs:
+        notes += (f'\n테이블 ~ 의자: {fmt(fu["chair_gap"])}'
+                  f'\n왼쪽 열 의자 ~ 오른쪽 열 의자: '
+                  f'{fmt(by["T4_chairL_seat"][0] - by["T1_chairR_seat"][2]) if "T4_chairL_seat" in by else "-"}')
+    fig.text(lx, ly - nl * 0.032 - 0.085, notes,
              fontsize=6.5, family=FONT, va='top', color='#333333')
     # the table of distances
     tab = fig.add_axes([0.04, 0.03, 0.92, 0.27])
@@ -175,6 +181,9 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
     tab.set_ylim(100, 0)
     head = ['', '중심 (x, y)', '왼쪽 벽', '오른쪽 벽', '아래 벽', '위 벽', '의자 포함 왼쪽 벽', '의자 포함 오른쪽 벽', '서빙 쪽']
     cols = [0, 6, 18, 27, 36, 45, 54, 68, 83]
+    if not chairs:
+        head = head[:6] + ['서빙 쪽']
+        cols = [0, 8, 22, 34, 46, 58, 70]
     rows = []
     for name in sorted(tables):
         r = by.get(f'{name}_table')
@@ -185,14 +194,15 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
         side = tables[name].get('serve_side')
         side = ' · '.join({'down': '아래 통로', 'up': '위 통로'}.get(v, v) for v in (side if isinstance(side, list) else [side]))
         cx, cy = tables[name]['center']
-        rows.append([name, f'({fmt(cx)}, {fmt(cy)})', fmt(L), fmt(R), fmt(B), fmt(T), fmt(lc[0]), fmt(W - rc[2]), side])
+        rows.append([name, f'({fmt(cx)}, {fmt(cy)})', fmt(L), fmt(R), fmt(B), fmt(T)]
+                    + ([fmt(lc[0]), fmt(W - rc[2])] if chairs else []) + [side])
     for name, z in c.get('zones', {}).items():
         L, R, B, T = walls(z['rect'], W, H)
         rows.append([name.replace('pickup_', '픽업 '), f'{fmt(z["rect"][2] - z["rect"][0])}×{fmt(z["rect"][3] - z["rect"][1])} 테이프',
-                     fmt(L), fmt(R), fmt(B), fmt(T), '', '', '왼쪽 벽에 붙임'])
+                     fmt(L), fmt(R), fmt(B), fmt(T)] + (['', ''] if chairs else []) + ['왼쪽 벽에 붙임'])
     if arm:
         rows.append(['팔 받침', f'중심 ({fmt(arm["base"][0])}, {fmt(arm["base"][1])})', f'벽 밖 {fmt(-arm["base"][0])}', '',
-                     fmt(arm['base'][1]), fmt(H - arm['base'][1]), '', '', '중심까지 거리'])
+                     fmt(arm['base'][1]), fmt(H - arm['base'][1])] + (['', ''] if chairs else []) + ['중심까지 거리'])
     lh = 100 / (len(rows) + 1.6)
     for k, cell in enumerate(head):
         tab.text(cols[k], lh * 0.6, cell, fontsize=7, family=FONT, weight='bold', va='center')

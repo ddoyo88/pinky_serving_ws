@@ -96,8 +96,9 @@ def chooser():
 
 def test_meeting_in_top_aisle_inner_robot_takes_the_pocket():
     t = chooser()
-    inner, outer = (1.4, HI, math.pi), (0.6, HI, 0.0)
-    a_yields, spot, lane = t.choose(outer, inner, (1.0, HI))
+    E = t.spots['yield_mid_hi']['entry'][0]                  # outer-lane entry on the top aisle line
+    inner, outer = (E + 0.10, HI, math.pi), (E - 0.30, HI, 0.0)  # the inner one is nearer the entry
+    a_yields, spot, lane = t.choose(outer, inner, (E - 0.10, HI))
     assert (a_yields, spot, lane) == (False, 'yield_mid_hi', 'aisle_hi')   # from the top aisle: the top entry
 
 
@@ -154,7 +155,8 @@ def test_only_a_robot_that_can_still_take_the_pocket_gives_way_there():
     # serve_tour says which pocket each robot can still take (traffic/route "pocket"): on a U-turn exit,
     # before its half circle. The one that can goes there even if it is further from the entry.
     t = chooser()
-    near, far = (1.0, HI, 0.0), (0.6, LO, 0.0)
+    E = t.spots['yield_mid_hi']['entry'][0]
+    near, far = (E + 0.05, HI, 0.0), (E - 0.30, LO, 0.0)        # near / far from the pocket entries
     assert t.choose(near, far, (CX, 0.6), 'passage', '', 'yield_mid')[:2] == (False, 'yield_mid')
     assert t.choose(near, far, (CX, 0.6), 'passage', 'yield_mid_hi', 'yield_mid')[:2] == (True, 'yield_mid_hi')
     # neither can: the one further from the meeting point waits where it is

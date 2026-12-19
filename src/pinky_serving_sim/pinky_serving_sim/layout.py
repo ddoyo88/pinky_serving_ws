@@ -64,9 +64,13 @@ def load(path=LAYOUT):
 
     f = c['furniture']
     tx, ty, tz = map(mm, f['table']['size'])
-    sx, sy, sz = map(mm, f['chair_seat']['size'])
-    bt, bh = mm(f['chair_back']['thickness']), mm(f['chair_back']['height'])
-    gap = mm(f['chair_gap'])
+    chairs = 'chair_seat' in f                    # no chair_seat = tables only (real cafe 2026-12-19)
+    if chairs:
+        sx, sy, sz = map(mm, f['chair_seat']['size'])
+        bt, bh = mm(f['chair_back']['thickness']), mm(f['chair_back']['height'])
+        gap = mm(f['chair_gap'])
+    else:
+        sx = gap = 0.0
 
     r = c['robot']
     tb = tray_box(c)
@@ -77,7 +81,7 @@ def load(path=LAYOUT):
         cx, cy = map(mm, t['center'])
         out.tables[name] = (cx, cy)
         b.append(Box(f'{name}_table', (cx, cy, tz / 2), (tx, ty, tz), CARDBOARD))
-        for side, d in (('L', -1), ('R', 1)):
+        for side, d in ((('L', -1), ('R', 1)) if chairs else ()):
             seat_x = cx + d * (tx / 2 + gap + sx / 2)
             b.append(Box(f'{name}_chair{side}_seat', (seat_x, cy, sz / 2), (sx, sy, sz), CHAIR))
             back_x = cx + d * (tx / 2 + gap + sx - bt / 2)        # outer face of the seat

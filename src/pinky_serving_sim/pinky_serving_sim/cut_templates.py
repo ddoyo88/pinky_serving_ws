@@ -44,15 +44,19 @@ plt.rcParams['pdf.fonttype'] = 3        # Type 3 glyphs: the CJK font is CFF (Op
 def pieces(c):
     """(name, width, height, how many per item, item count, note) for every face, mm."""
     t = c['furniture']['table']['size']            # x, y, height
-    s = c['furniture']['chair_seat']['size']
-    b = c['furniture']['chair_back']
     n_tables = len(c['tables'])
-    n_chairs = 2 * n_tables                        # one chair left and right of every table
-    bw = s[1]                                      # back is as wide as the seat (y)
-    return [
+    tables = [
         ('테이블 윗면', t[0], t[1], 1, n_tables, '위'),
         ('테이블 옆면 (긴 쪽)', t[0], t[2], 2, n_tables, '앞 · 뒤'),
         ('테이블 옆면 (짧은 쪽)', t[1], t[2], 2, n_tables, '왼 · 오른'),
+    ]
+    if 'chair_seat' not in c['furniture']:         # tables only
+        return tables
+    s = c['furniture']['chair_seat']['size']
+    b = c['furniture']['chair_back']
+    n_chairs = 2 * n_tables                        # one chair left and right of every table
+    bw = s[1]                                      # back is as wide as the seat (y)
+    return tables + [
         ('의자 좌석 윗면', s[0], s[1], 1, n_chairs, '위'),
         ('의자 좌석 옆면 (긴 쪽)', s[0], s[2], 2, n_chairs, '앞 · 뒤'),
         ('의자 좌석 옆면 (짧은 쪽)', s[1], s[2], 2, n_chairs, '왼 · 오른 (등받이 붙는 쪽 포함)'),
@@ -132,13 +136,16 @@ def main():
                 ax.text(x, y, cell, fontsize=7.5, family=FONT, weight='bold' if r == 0 else 'normal')
         ax.plot([MARGIN, A4[0] - MARGIN], [50, 50], color='k', lw=0.5)
         n_t, n_c = len(c['tables']), 2 * len(c['tables'])
-        t, s, b = c['furniture']['table']['size'], c['furniture']['chair_seat']['size'], c['furniture']['chair_back']
+        t = c['furniture']['table']['size']
         y0 = 48 + len(rows) * 8 + 8
-        notes = [
-            f'테이블 {n_t}개: {t[0]} × {t[1]}, 높이 {t[2]} (막힌 상자, 바닥면 없음)',
-            f'의자 {n_c}개 (테이블마다 왼쪽 · 오른쪽 1개씩): 좌석 {s[0]} × {s[1]}, 높이 {s[2]}',
-            f'   등받이: 두께 {b["thickness"]} × 폭 {s[1]} × 높이 {b["height"]}, 좌석의 테이블 반대쪽 바깥면에 붙임',
-            f'   테이블 옆면 ~ 의자 좌석 간격 {c["furniture"]["chair_gap"]} mm',
+        notes = [f'테이블 {n_t}개: {t[0]} × {t[1]}, 높이 {t[2]} (막힌 상자, 바닥면 없음)']
+        if 'chair_seat' in c['furniture']:
+            s, b = c['furniture']['chair_seat']['size'], c['furniture']['chair_back']
+            notes += [
+                f'의자 {n_c}개 (테이블마다 왼쪽 · 오른쪽 1개씩): 좌석 {s[0]} × {s[1]}, 높이 {s[2]}',
+                f'   등받이: 두께 {b["thickness"]} × 폭 {s[1]} × 높이 {b["height"]}, 좌석의 테이블 반대쪽 바깥면에 붙임',
+                f'   테이블 옆면 ~ 의자 좌석 간격 {c["furniture"]["chair_gap"]} mm']
+        notes += [
             '라이다(바닥에서 약 125 mm)가 보도록 옆면은 막아 주세요 (다리만 있는 테이블은 라이다가 못 봄).',
             '인쇄: "실제 크기" / 배율 100 %, "페이지에 맞춤" 끄기. 각 쪽 아래 100 mm 눈금을 자로 확인.',
             '실선을 따라 자르기. 여러 개 필요한 부품은 한 장을 본으로 대고 그려서 자르면 됨.',

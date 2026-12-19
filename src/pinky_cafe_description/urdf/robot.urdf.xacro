@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<!--
+Pinky Pro + accessories (cafe serving robot).
+
+Self-contained: every include and mesh comes from this package. By default the
+cafe robot is built: front bumper + rear cup holder. With all accessories
+disabled the robot equals the official pinky_description model without its
+Gazebo plugins.
+
+Adding an accessory (see README.md):
+  1. urdf/accessories/<name>.urdf.xacro with a macro insert_<name>
+  2. config/accessories/<name>.yaml and meshes/accessories/<name>/
+  3. an include, a <name>_enabled arg and an xacro:if block below
+-->
+<robot xmlns:xacro="http://ros.org/wiki/xacro" name="pinky">
+    <xacro:include filename="$(find pinky_cafe_description)/urdf/pinky/pinky.urdf.xacro"/>
+    <xacro:include filename="$(find pinky_cafe_description)/urdf/accessories/bumper.urdf.xacro"/>
+    <xacro:include filename="$(find pinky_cafe_description)/urdf/accessories/cup_holder.urdf.xacro"/>
+
+    <!-- Same arguments and defaults as the official robot.urdf.xacro (minus is_sim) -->
+    <xacro:arg name="namespace" default=""/>
+    <xacro:arg name="cam_tilt_deg" default="8"/>
+    <xacro:arg name="screen_tilt_deg" default="-25"/>
+
+    <xacro:insert_robot namespace="$(arg namespace)"
+                        cam_tilt_deg="$(arg cam_tilt_deg)"
+                        screen_tilt_deg="$(arg screen_tilt_deg)"/>
+
+    <!-- ===== Accessories ===== -->
+
+    <!--
+    Front bumper v1 (on by default). Snap hooks on the front standoffs; also the
+    reference for the snap-hook mount of new accessories (see README.md).
+    -->
+    <xacro:arg name="bumper_enabled" default="true"/>
+    <xacro:arg name="bumper_params_file"
+               default="$(find pinky_cafe_description)/config/accessories/bumper_v1.yaml"/>
+    <xacro:if value="$(arg bumper_enabled)">
+        <xacro:insert_bumper namespace="$(arg namespace)"
+                             params_file="$(arg bumper_params_file)"/>
+    </xacro:if>
+
+    <!--
+    Rear cup holder v1 (on by default). Snap hooks on the rear standoffs, four ball
+    casters and a conical cup pocket. show_cup adds the PET cup (visual only).
+    -->
+    <xacro:arg name="cup_holder_enabled" default="true"/>
+    <xacro:arg name="show_cup" default="false"/>
+    <xacro:arg name="cup_holder_params_file"
+               default="$(find pinky_cafe_description)/config/accessories/cup_holder_v1.yaml"/>
+    <xacro:if value="$(arg cup_holder_enabled)">
+        <xacro:insert_cup_holder namespace="$(arg namespace)"
+                                 params_file="$(arg cup_holder_params_file)"
+                                 show_cup="$(arg show_cup)"/>
+    </xacro:if>
+</robot>

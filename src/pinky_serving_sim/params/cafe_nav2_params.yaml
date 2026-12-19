@@ -40,7 +40,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.220, y: 0.370, z: 0.0, yaw: 0.000}  # cafe: pickup_1 pose = default spawn (generate.py)
+    initial_pose: {x: 0.173, y: 0.277, z: 0.0, yaw: 0.000}  # cafe: pickup_1 pose = default spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
@@ -250,7 +250,7 @@ local_costmap:
       height: 3
       resolution: 0.01   # cafe: 60 mm serving gap, coarse cells smear tables into the footprint
       #robot_radius: 0.22
-      footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
+      footprint: '[[0.042, 0.055], [0.042, -0.055], [-0.076, -0.055], [-0.076, -0.048], [-0.153, -0.048], [-0.153, 0.048], [-0.076, 0.048], [-0.076, 0.055]]'  # cafe: body + tray (generate.py)
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -290,7 +290,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_footprint
       #robot_radius: 0.22
-      footprint: '[[0.042, 0.077], [0.042, -0.077], [-0.076, -0.077], [-0.08, -0.077], [-0.2, -0.077], [-0.2, 0.077], [-0.08, 0.077], [-0.076, 0.077]]'  # cafe: body + tray (generate.py)
+      footprint: '[[0.042, 0.055], [0.042, -0.055], [-0.076, -0.055], [-0.076, -0.048], [-0.153, -0.048], [-0.153, 0.048], [-0.076, 0.048], [-0.076, 0.055]]'  # cafe: body + tray (generate.py)
       resolution: 0.02
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -424,7 +424,7 @@ collision_monitor:
     FootprintApproach:
       type: "polygon"
       action_type: "approach"
-      points: "[[0.047, 0.0825], [0.047, -0.0825], [-0.205, -0.0825], [-0.205, 0.0825]]"   # 몸체+트레이 + 5 mm
+      points: "[[0.047, 0.060], [0.047, -0.060], [-0.158, -0.060], [-0.158, 0.060]]"   # body + tray + 5 mm (generate.py)
       time_before_collision: 1.0
       simulation_time_step: 0.05
       min_points: 3

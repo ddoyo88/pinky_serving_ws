@@ -140,6 +140,19 @@ class Fleet:
     def pickup_zones(self):
         return sorted(z['name'] for z in (self.map['info']['zones'] if self.map else []) if z['name'].startswith('pickup_'))
 
+    def waiting_at_aisle_end(self, other, p):
+        """Standing at its aisle's west end (loop_west_*) waiting for its own pickup zone (서빙 운영, claim set):
+        it holds only that zone (claim), not the strip. Two robots back at once each wait there — counting them
+        as 'in front of the zones' made each wait for the other for ever (1370×960 cafe, TC-29)."""
+        svc = getattr(other, 'service', None) or {}
+        if other.nav.get('state') == 'navigating' or not svc.get('claim') or svc.get('state') not in ('returning', 'waiting_zone'):
+            return False
+        v, w = getattr(other, 'odom_twist', (0.0, 0.0))
+        if abs(v) > 0.01 or abs(w) > 0.05:
+            return False
+        poses = self.map['info']['poses'] if self.map else {}
+        return any(n.startswith('loop_west') and math.hypot(p[0] - q['x'], p[1] - q['y']) < 0.08 for n, q in poses.items())
+
     def free_pickup(self, node):
         """Pickup zones not taken by another robot (standing in it, or its goal / tour ends there).
         Pickup zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
@@ -149,7 +162,8 @@ class Fleet:
         strip_x = max((r[2] for r in rects if r), default=0.0) + STRIP
         for other in self.nodes.values():
             p = other.map_pose()
-            if other is not node and p and p[0] < strip_x and not any(inside(p, r) for r in rects):
+            if other is not node and p and p[0] < strip_x and not any(inside(p, r) for r in rects) \
+                    and not self.waiting_at_aisle_end(other, p):
                 return []         # moving in front of the zones (leaving, crossing, backing in): every zone waits
         for name in self.pickup_zones():
             r = self.zone(name)

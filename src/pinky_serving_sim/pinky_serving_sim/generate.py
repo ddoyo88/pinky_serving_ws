@@ -75,6 +75,13 @@ def update_nav2_footprint(lay, path):
     import re
     fp = str(footprint(lay.raw))
     text, n = re.subn(r"footprint: '\[\[.*?\]\]'.*", f"footprint: '{fp}'  # cafe: body + tray (generate.py)", path.read_text())
+    # collision monitor FootprintApproach: bounding box of body + tray + 5 mm (a stale, bigger box reaches
+    # into the wall behind a parked robot and blocks every move)
+    fx = [p[0] for p in footprint(lay.raw)]
+    hy = max(abs(p[1]) for p in footprint(lay.raw)) + 0.005
+    box = f'[[{max(fx) + 0.005:.3f}, {hy:.3f}], [{max(fx) + 0.005:.3f}, {-hy:.3f}], [{min(fx) - 0.005:.3f}, {-hy:.3f}], [{min(fx) - 0.005:.3f}, {hy:.3f}]]'
+    text = re.sub(r'(FootprintApproach:\n(?:.*\n)*?\s*points: )"\[\[.*?\]\]".*',
+                  lambda m: m.group(1) + f'"{box}"   # body + tray + 5 mm (generate.py)', text)
     x, y, yaw = lay.poses['pickup_1']
     text = re.sub(r'initial_pose: \{.*', f'initial_pose: {{x: {x:.3f}, y: {y:.3f}, z: 0.0, yaw: {yaw:.3f}}}'
                   '  # cafe: pickup_1 pose = default spawn (generate.py)', text)

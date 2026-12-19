@@ -1,0 +1,32 @@
+# Bumper v1 parameters (front U-shaped snap-fit bumper).
+# Copied from pinky_soccer_description/config/bumper_v1_params.yaml, which is generated
+# from the CAD parameters (cad/bumper/bumper_v1.yaml in this package) by the soccer
+# project's generator. Only the mesh paths were changed to this package.
+# width/depth/height: bounding box. offset: centre of mass (bumper_link origin)
+# in base_link. mass/inertia: from the mesh volume, PLA density x fill fraction.
+bumper:
+  width: 0.077
+  depth: 0.02894
+  height: 0.042
+  offset_x: 0.03433
+  offset_y: 0.0
+  offset_z: 0.00107
+  mass: 0.01583
+  inertia:
+    ixx: 1.51206e-05
+    iyy: 3.45757e-06
+    izz: 1.37719e-05
+    ixy: -2.61746e-11
+    ixz: 9.6426e-08
+    iyz: 5.30461e-12
+  visual_mesh: package://pinky_cafe_description/meshes/accessories/bumper/bumper_v1.stl
+  collision_mesh: package://pinky_cafe_description/meshes/accessories/bumper/bumper_v1_collision.stl
+  mesh_scale:
+  - 1.0
+  - 1.0
+  - 1.0
+  color:
+  - 0.1
+  - 0.45
+  - 0.9
+  - 1.0

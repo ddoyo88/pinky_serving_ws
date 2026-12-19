@@ -33,14 +33,15 @@ import numpy as np
 TICK = 0.25
 NEAR = 2.5            # m: robots further apart are not checked
 AHEAD = 2.0           # m of each plan compared
-CONFLICT_D = 0.40     # m: plans closer than this...
+CONFLICT_D = 0.30     # m: plans closer than this... (1370×960 cafe: the two aisle lines are 0.405 apart
+                      # with nothing between them east of T2 — 0.40 made two robots side by side a 'crossing')
 OPPOSED = 0.5         # ...with direction cosine below this (head-on / crossing at > 60°; above = following).
                       # 0.5: paths from the two pickup zones (both on the west wall) to opposite aisles cross at a shallow angle
 PAUSE_R = 1.2         # m: the other robot waits while the first drives in, if this close to the entry
-CLEAR_D = 0.5         # m: clear = this far from the yielder's path and the pocket entry
+CLEAR_D = 0.40        # m: clear = this far from the yielder's path and the pocket entry
 CLEAR_PATH = 1.2      # m of the yielder's path checked (its far end may be near a pickup zone)
 AHEAD_MIN = 0.15      # m: a crossing counts only if it is at least this far ahead on both plans
-WAIT_GAP = 0.45       # m: a meeting neither robot can give way at yet (no pocket) is left until they are this close
+WAIT_GAP = 0.35       # m: a meeting neither robot can give way at yet (no pocket) is left until they are this close
 MEET_AHEAD = 1.0      # m: ...and at most this far (further = not yet: each robot may still serve a table first)
 CLEAR_AHEAD = 1.0     # m of the passing robot's plan that must be clear too
 POCKET_TIMEOUT = 90.0
@@ -48,8 +49,8 @@ CLEAR_TIMEOUT = 180.0
 AWAY = 0.05           # m: the passer has turned off / moved this much further away from the yielder (and is not
                       # heading back) = the yielder goes too, following at a distance (no waiting for a clear path:
                       # the collision monitor keeps the gap)
-AWAY_SAFE = 0.30      # m: ...but only if the two are at least this far apart (footprints ~0.25 m long)
-THROUGH = 0.25        # m: a route this close to a robot's position runs through it (footprint ~0.25 m long)
+AWAY_SAFE = 0.25      # m: ...but only if the two are at least this far apart (real footprint 0.195 × 0.11 m)
+THROUGH = 0.20        # m: a route this close to a robot's position runs through it (footprint 0.195 m long)
 KIND_LABEL = {'head-on': '정면', 'crossing': '교차', 'standing': '서 있는 로봇'}
 NEAR_POCKET = 0.12    # m: the paused robot goes on once the yielder is this close to the pocket pose
 COOLDOWN = 6.0

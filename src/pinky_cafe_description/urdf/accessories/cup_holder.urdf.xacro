@@ -1,0 +1,111 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <!--
+    Rear cup holder with four ball casters (and optionally the PET cup it carries).
+
+    Values come from params_file (default config/accessories/cup_holder_v1.yaml), which
+    cad/cup_holder/build_cup_holder.py generates from cad/cup_holder/cup_holder_v1.yaml.
+    The holder mesh and cup_holder_link share the base_link frame (meshes are in mm).
+
+    Links: cup_holder_link, cup_holder_caster_<i>_link (i = 0..3, flange face centre,
+    flipped so the dome points down; collision = the 10 mm ball), cup_link (show_cup).
+    Naming follows urdf/pinky/pinky.urdf.xacro: link names carry no namespace prefix
+    (robot_state_publisher's frame_prefix adds it), joint names do.
+    -->
+    <xacro:macro name="insert_cup_holder" params="namespace params_file show_cup:=false">
+        <xacro:property name="_c" value="${xacro.load_yaml(params_file)['cup_holder']}"/>
+        <xacro:property name="_mm" value="0.001 0.001 0.001"/>
+
+        <link name="cup_holder_link">
+            <visual>
+                <origin xyz="0 0 0" rpy="0 0 0"/>
+                <geometry>
+                    <mesh filename="${_c['mesh']}" scale="${_mm}"/>
+                </geometry>
+                <material name="cup_holder_material">
+                    <color rgba="${' '.join(str(float(v)) for v in _c['color'])}"/>
+                </material>
+            </visual>
+            <collision>
+                <origin xyz="0 0 0" rpy="0 0 0"/>
+                <geometry>
+                    <mesh filename="${_c['mesh']}" scale="${_mm}"/>
+                </geometry>
+            </collision>
+            <inertial>
+                <origin xyz="${' '.join(str(v) for v in _c['com'])}" rpy="0 0 0"/>
+                <mass value="${_c['mass']}"/>
+                <inertia ixx="${_c['inertia']['ixx']}" ixy="${_c['inertia']['ixy']}"
+                         ixz="${_c['inertia']['ixz']}" iyy="${_c['inertia']['iyy']}"
+                         iyz="${_c['inertia']['iyz']}" izz="${_c['inertia']['izz']}"/>
+            </inertial>
+        </link>
+
+        <joint name="${namespace}cup_holder_joint" type="fixed">
+            <parent link="base_link"/>
+            <child link="cup_holder_link"/>
+            <origin xyz="0 0 0" rpy="0 0 0"/>
+        </joint>
+
+        <xacro:macro name="_cup_holder_caster" params="i">
+            <xacro:property name="_p" value="${_c['casters'][i]}"/>
+            <link name="cup_holder_caster_${i}_link">
+                <visual>
+                    <origin xyz="0 0 0" rpy="0 0 0"/>
+                    <geometry>
+                        <mesh filename="${_c['caster_mesh']}" scale="${_mm}"/>
+                    </geometry>
+                    <material name="cup_holder_caster_material">
+                        <color rgba="${' '.join(str(float(v)) for v in _c['caster_color'])}"/>
+                    </material>
+                </visual>
+                <collision>
+                    <origin xyz="0 0 ${_c['caster_ball_drop']}" rpy="0 0 0"/>
+                    <geometry>
+                        <sphere radius="${_c['caster_ball_radius']}"/>
+                    </geometry>
+                </collision>
+                <inertial>
+                    <origin xyz="0 0 ${_c['caster_ball_drop'] / 2}" rpy="0 0 0"/>
+                    <mass value="${_c['caster_mass']}"/>
+                    <inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/>
+                </inertial>
+            </link>
+            <!-- roll pi: the caster STEP has its dome on +z; mounted dome down -->
+            <joint name="${namespace}cup_holder_caster_${i}_joint" type="fixed">
+                <parent link="cup_holder_link"/>
+                <child link="cup_holder_caster_${i}_link"/>
+                <origin xyz="${_p[0]} ${_p[1]} ${_p[2]}" rpy="${pi} 0 ${_p[3]}"/>
+            </joint>
+        </xacro:macro>
+
+        <xacro:_cup_holder_caster i="0"/>
+        <xacro:_cup_holder_caster i="1"/>
+        <xacro:_cup_holder_caster i="2"/>
+        <xacro:_cup_holder_caster i="3"/>
+
+        <xacro:if value="${show_cup}">
+            <link name="cup_link">
+                <visual>
+                    <origin xyz="0 0 0" rpy="0 0 0"/>
+                    <geometry>
+                        <mesh filename="${_c['cup_mesh']}" scale="${_mm}"/>
+                    </geometry>
+                    <material name="cup_material">
+                        <color rgba="${' '.join(str(float(v)) for v in _c['cup_color'])}"/>
+                    </material>
+                </visual>
+                <inertial>
+                    <origin xyz="0 0 0.05" rpy="0 0 0"/>
+                    <mass value="${_c['cup_mass']}"/>
+                    <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+                </inertial>
+            </link>
+            <joint name="${namespace}cup_joint" type="fixed">
+                <parent link="cup_holder_link"/>
+                <child link="cup_link"/>
+                <origin xyz="${' '.join(str(v) for v in _c['cup_origin'])}" rpy="0 0 0"/>
+            </joint>
+        </xacro:if>
+    </xacro:macro>
+</robot>

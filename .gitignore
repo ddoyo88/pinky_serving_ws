@@ -23,3 +23,6 @@ calibration/*/camera/images/
 
 # 대시보드 서빙 기록 (실행 데이터)
 calibration/service_trips.jsonl
+
+# 외부 부품 원본 STEP (구매 부품 · 컵 제조사 모델, 재배포 권한 불확실 — 로컬에만)
+src/pinky_cafe_description/cad/reference/*.step

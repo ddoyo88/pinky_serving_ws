@@ -1,0 +1,15 @@
+pinky_cafe_description
+
+This package contains files copied from Pinky Pro by PinkLAB
+(https://github.com/pinklab-art/pinky_pro, commit 014a09f289e6988894fbffde2624fdb1e257815b),
+licensed under the Apache License, Version 2.0 (see LICENSE):
+
+  meshes/pinky/**                       <- pinky_description/meshes/** (unchanged)
+  urdf/pinky/insert_inertia.urdf.xacro  <- pinky_description/urdf/common/insert_inertia.urdf.xacro (unchanged)
+  urdf/pinky/pinky.urdf.xacro           <- pinky_description/urdf/pinky.urdf.xacro
+                                           (modified: package paths, Gazebo block removed)
+  rviz/view_robot.rviz                  <- pinky_description/rviz/view_robot.rviz (unchanged)
+  launch/*.launch.py                    <- rewritten after pinky_description/launch/*.launch.py
+
+Accessories (urdf/accessories, config/accessories, meshes/accessories, cad) were
+made for this project.
