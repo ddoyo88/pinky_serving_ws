@@ -77,14 +77,13 @@ cd pinky_serving_ws
 # 2) 의존성
 sudo apt update
 sudo apt install -y python3-rosdep python3-colcon-common-extensions \
-     ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-slam-toolbox \
+     ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-slam-toolbox   # cyclonedds 없으면 'librmw_cyclonedds_cpp.so' 오류 \
      python3-opencv python3-matplotlib python3-numpy python3-yaml python3-scipy python3-pil
 sudo rosdep init 2>/dev/null; rosdep update
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 pip install --break-system-packages "mujoco==3.6.0" "trimesh>=4,<5" "pycollada>=0.9,<1"   # MuJoCo 시뮬 (pinky_pro 안내와 같음)
 sudo apt install -y fonts-noto-cjk          # 평면도 · 가구 자르기 본 PDF 한글 (선택)
-sudo apt install -y ros-jazzy-rmw-cyclonedds-cpp   # scripts/sim_env.sh · ~/.bashrc가 CycloneDDS를 씀 (없으면 'librmw_cyclonedds_cpp.so' 못 찾음)
 sudo apt install -y v4l-utils               # 상부 카메라 확인용 v4l2-ctl (선택). 카메라가 안 열리면: sudo usermod -aG video $USER 후 다시 로그인
 
 # 3) 빌드
@@ -106,11 +105,13 @@ source scripts/sim_env.sh        # 시뮬만 할 때: 루프백 전용 DDS (와�
 ```bash
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
 source scripts/sim_env.sh
-ros2 run pinky_dashboard dashboard          # 브라우저 http://localhost:8080
+ros2 run pinky_dashboard dashboard --sim    # 브라우저 http://localhost:8080 (--sim = 시뮬 도메인 47 · 48)
 ```
-1. **실행** 탭 → **시뮬로 시작**: MuJoCo 카페(2대) → 두 대 Nav2 → 두 대 서빙 운영까지 자동 (약 15 s, 단계가 모두 '완료'가 될 때까지).
-2. **명령** 탭 → 서빙 운영 카드에서 로봇마다 **음료 올림 → Tn** (자기 통로 테이블만 보임) → 그 로봇이 바로 출발.
-3. 테이블에 도착하면 **음료 가져감** (안 누르면 60 s 뒤) → U턴해서 픽업존으로 후진 주차. 기록 · 통계는 같은 카드 아래.
+1. **실행** 탭 → **시뮬로 시작**: MuJoCo 카페(2대) → 두 대 Nav2 → 두 대 서빙 운영까지 자동 (약 30 s, 단계가 모두 '완료'가 될 때까지). 서빙 1은 픽업존, 서빙 2는 대기존에서 시작.
+2. **명령** 탭 → 서빙 운영 카드에서 픽업존에 있는 로봇의 **음료 올림 → T1…T6** → 그 로봇이 바로 일방통행 루프로 출발.
+3. 테이블에 도착하면 **음료 가져감** (안 누르면 60 s 뒤) → 루프를 계속 돌아 대기존 → 픽업존이 비면 들어감. 기록 · 통계는 같은 카드 아래.
+
+실물 로봇(서빙 1 = domain 37, 서빙 2 = domain 38)은 `--sim` 없이 `ros2 run pinky_dashboard dashboard` → 실행 탭 **실물로 시작** (`config/robots.yaml`의 `ssh`에 로봇 주소, 키 로그인 필요).
 
 ---
 
