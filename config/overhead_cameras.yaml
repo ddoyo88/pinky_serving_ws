@@ -1,5 +1,5 @@
 # 상부(천장) 카메라 — 대시보드 PC에 USB로 꽂고 관제 탭에 바로 띄움 (ROS 필요 없음).
-# 카페(1370 × 960)를 반씩 나눠 한 대씩 거치. 한 대만 있으면 다른 쪽은 '연결 안 됨'으로 보임.
+# 카메라 1대로 카페(1370 × 960) 전체를 봄 (2026-12-19 결정). 더 달면 cameras 아래에 같은 모양으로 추가.
 # device: /dev/v4l/by-id/... 를 쓰면 어느 USB 포트에 꽂아도 같은 카메라 (ls -l /dev/v4l/by-id/).
 #         name:글자 = 장치 이름에 그 글자가 있고 fourcc를 내는 첫 노드 (RealSense처럼 노드가 여러 개인 카메라).
 #         /dev/video2 처럼 번호로 써도 되지만 꽂는 순서에 따라 바뀜. 숫자만 쓰면 OpenCV 번호.
@@ -12,8 +12,8 @@ aruco:
   labels: {}
 cameras:
   - id: cam1
-    name: 상부 카메라 1
-    area: 왼쪽 절반 (픽업존 · T1 · T2 · T3 쪽)
+    name: 상부 카메라
+    area: 카페 전체
     # Intel RealSense D455f 컬러 (USB 3 필요). 1280×800 = 센서 전체(가장 넓음, 16:10), 640×480은 좌우가 잘림
     # RealSense는 다시 꽂으면 by-id 번호가 바뀜(깊이 · IR · 컬러) → 이름 + fourcc로 찾음
     device: name:RealSense
@@ -23,11 +23,3 @@ cameras:
     fps: 30
     rotate: 0
     # 예전 웹캠 HCAM0: device /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0, fourcc MJPG, 1280×720
-  - id: cam2
-    name: 상부 카메라 2
-    area: 오른쪽 절반 (T4 · T5 · U턴 쪽)
-    device: ''          # 두 번째 카메라를 꽂으면 by-id 경로를 넣고 대시보드 재시작
-    width: 1280
-    height: 720
-    fps: 30
-    rotate: 0
