@@ -84,6 +84,7 @@ source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 pip install --break-system-packages "mujoco==3.6.0" "trimesh>=4,<5" "pycollada>=0.9,<1"   # MuJoCo 시뮬 (pinky_pro 안내와 같음)
 sudo apt install -y fonts-noto-cjk          # 평면도 · 가구 자르기 본 PDF 한글 (선택)
+sudo apt install -y v4l-utils               # 상부 카메라 확인용 v4l2-ctl (선택). 카메라가 안 열리면: sudo usermod -aG video $USER 후 다시 로그인
 
 # 3) 빌드
 colcon build --symlink-install --packages-up-to pinky_mujoco pinky_navigation pinky_serving_sim pinky_dashboard pinky_cafe_description
