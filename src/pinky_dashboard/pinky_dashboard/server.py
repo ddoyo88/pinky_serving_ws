@@ -71,7 +71,8 @@ class Fleet:
         self.data_dir = data_dir
         self.service = Service(self)
         self.startup = Startup(self)
-        self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / 'overhead_cameras.yaml')
+        self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / 'overhead_cameras.yaml',
+                                        layout=lambda: self.map['info'] if self.map else None)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -367,9 +368,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.mjpeg(FLEET.get(q.get('robot', '')), int(q.get('w', 960)))
             if url.path == '/api/overhead/stream':      # ceiling camera (USB on this PC), ?id=cam1&w=960
                 cam = FLEET.overhead.get(q.get('id', ''))
-                return self.mjpeg_src(lambda: cam.seq, lambda: cam.jpeg(int(q.get('w', 960)), q.get('markers') == '1'))
+                return self.mjpeg_src(lambda: cam.seq, lambda: cam.jpeg(int(q.get('w', 960)), q.get('markers') == '1',
+                                                                             q.get('layout') == '1'))
             if url.path == '/api/overhead/snapshot':
-                jpg = FLEET.overhead.get(q.get('id', '')).jpeg(int(q.get('w', 1280)), q.get('markers') == '1')
+                jpg = FLEET.overhead.get(q.get('id', '')).jpeg(int(q.get('w', 1280)), q.get('markers') == '1',
+                                                               q.get('layout') == '1')
                 return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'no frame'})
             if url.path == '/api/camera/snapshot':
                 jpg = FLEET.get(q.get('robot', '')).preview_jpeg(int(q.get('w', 960)))

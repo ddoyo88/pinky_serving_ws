@@ -1,6 +1,6 @@
 """Overhead (ceiling) cameras plugged into the dashboard PC (USB, V4L2), read directly with OpenCV.
 
-The cafe is split in two halves, one camera each (config/overhead_cameras.yaml). Each camera is opened in
+One camera sees the whole cafe (config/overhead_cameras.yaml; more can be listed). Each camera is opened in
 its own thread and re-opened every few seconds when it is missing or unplugged, so the 관제 page shows it as
 soon as it is connected. No ROS needed: the frames go straight to the page as MJPEG.
 """
@@ -92,6 +92,8 @@ class OverheadCamera:
         self.fps_wanted = int(cfg.get('fps', 30))
         self.rotate = int(cfg.get('rotate', 0)) % 360          # 0 / 90 / 180 / 270: how it is mounted
         self.fourcc = str(cfg.get('fourcc', 'MJPG'))[:4]      # MJPG (webcams) / YUYV (RealSense colour)
+        self.pose = cfg.get('pose')                            # camera pose over the floor (overhead_calib), or None
+        self.layout = None                                     # () -> cafe map info (tables, zones), set by the server
         self.lock = threading.Lock()
         self.frame, self.seq = None, 0
         self.state, self.error = 'off', ''
@@ -174,7 +176,7 @@ class OverheadCamera:
                 self.frame = None
             time.sleep(RETRY_S)
 
-    def jpeg(self, width=960, markers=False):
+    def jpeg(self, width=960, markers=False, layout=False):
         with self.lock:
             img = self.frame
         if img is None:
@@ -183,8 +185,13 @@ class OverheadCamera:
         if width and img.shape[1] > width:
             k = width / img.shape[1]
             img = cv2.resize(img, (width, int(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
-        elif markers:
+        elif markers or layout:
             img = img.copy()
+        if layout and self.pose and self.layout:
+            try:
+                self.draw_layout(img, k)
+            except Exception as error:         # a bad pose / layout: show it, keep the stream
+                self.error = f'배치 자리 표시: {error}'
         if markers and self.markers and time.time() - self.marker_t < 1.0:
             self.draw(img, k)
         ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
@@ -202,16 +209,66 @@ class OverheadCamera:
             cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
             cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (90, 255, 120), 2, cv2.LINE_AA)
 
+    def project(self, pts, k=1.0):
+        """floor-frame points (x, y[, z]) in metres -> image pixels (scaled by k)"""
+        import numpy as np
+        P = np.atleast_2d(np.asarray(pts, float)) * 1000.0
+        if P.shape[1] == 2:
+            P = np.c_[P, np.zeros(len(P))]
+        p = self.pose
+        K = np.array([[p['f'], 0, p['c'][0]], [0, p['f'], p['c'][1]], [0, 0, 1.0]])
+        out, _ = cv2.projectPoints(P, np.asarray(p['rvec'], float), np.asarray(p['tvec'], float), K, None)
+        return (out.reshape(-1, 2) * k).astype(np.int32)
+
+    def draw_layout(self, img, k):
+        """Where things go (cafe_layout.yaml): pickup / waiting zone tape on the floor (filled), each table's
+        footprint on the floor (thick yellow — put the table's bottom edges on it) and its top edges (thin),
+        the name on the top. Needs the camera pose (ros2 run pinky_dashboard overhead_calib --write)."""
+        import numpy as np
+        info = self.layout() or {}
+        over = img.copy()
+        for z in info.get('zones', []):
+            x0, y0, x1, y1 = z['rect']
+            poly = self.project([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], k)
+            c = z.get('color', '#3399ff').lstrip('#')
+            bgr = (int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16))
+            cv2.fillPoly(over, [poly], bgr)
+            cv2.polylines(img, [poly], True, bgr, 2, cv2.LINE_AA)
+        cv2.addWeighted(over, 0.35, img, 0.65, 0, img)
+        names = {'pickup_1': 'PICKUP', 'wait_1': 'WAIT'}
+        for z in info.get('zones', []):
+            x0, y0, x1, y1 = z['rect']
+            p = self.project([((x0 + x1) / 2, (y0 + y1) / 2)], k)[0]
+            self.text(img, names.get(z['name'], z['name']), p, (255, 255, 255))
+        h = 0.15
+        for t in info.get('tables', []):
+            x, y, w, d = t['x'], t['y'], t['w'], t['h']
+            sq = [(x - w / 2, y - d / 2), (x + w / 2, y - d / 2), (x + w / 2, y + d / 2), (x - w / 2, y + d / 2)]
+            base = self.project(sq, k)
+            top = self.project([(a, b, h) for a, b in sq], k)
+            for i in range(4):
+                cv2.line(img, tuple(base[i]), tuple(top[i]), (0, 200, 255), 1, cv2.LINE_AA)
+            cv2.polylines(img, [top], True, (0, 200, 255), 1, cv2.LINE_AA)
+            cv2.polylines(img, [base], True, (0, 255, 255), 3, cv2.LINE_AA)
+            self.text(img, t['name'], self.project([(x, y, h)], k)[0], (0, 255, 255))
+
+    @staticmethod
+    def text(img, s, p, col):
+        (tw, th), _ = cv2.getTextSize(s, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
+        org = (int(p[0] - tw / 2), int(p[1] + th / 2))
+        cv2.putText(img, s, org, cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 5, cv2.LINE_AA)
+        cv2.putText(img, s, org, cv2.FONT_HERSHEY_SIMPLEX, 0.7, col, 2, cv2.LINE_AA)
+
     def state_dict(self):
         return {'id': self.id, 'name': self.name, 'area': self.area, 'device': self.device, 'state': self.state,
                 'error': self.error, 'fps': round(self.fps, 1), 'res': self.res, 'rotate': self.rotate,
-                'fourcc': self.fourcc, 'opened': self.opened, 'aruco': self.aruco.name if self.aruco else None,
+                'fourcc': self.fourcc, 'opened': self.opened, 'pose': bool(self.pose), 'aruco': self.aruco.name if self.aruco else None,
                 'markers': [{'id': m, 'label': self.label(m),
                              'center': [round(float(v), 1) for v in c.mean(axis=0)]} for m, c in self.markers]}
 
 
 class OverheadCameras:
-    def __init__(self, path):
+    def __init__(self, path, layout=None):
         self.path = pathlib.Path(path)
         self.cams = {}
         try:
@@ -222,6 +279,7 @@ class OverheadCameras:
         labels = {int(k): str(v) for k, v in (a.get('labels') or {}).items()}
         for c in cfg.get('cameras') or []:
             cam = OverheadCamera(c, Aruco(a['dict']) if a.get('dict') else None, labels)
+            cam.layout = layout
             self.cams[cam.id] = cam
 
     def get(self, cam_id):

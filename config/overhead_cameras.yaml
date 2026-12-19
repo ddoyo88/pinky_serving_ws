@@ -23,3 +23,4 @@ cameras:
     fps: 30
     rotate: 0
     # 예전 웹캠 HCAM0: device /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0, fourcc MJPG, 1280×720
+    pose: {f: 640.0, c: [640.0, 400.0], rvec: [2.535263, 0.055567, -0.148092], tvec: [-584.51, 345.37, 708.89]}   # overhead_calib 2026-12-19 17:38, 바닥 가장자리 오차 1.9 mm

@@ -21,6 +21,7 @@ setup(
     entry_points={
         'console_scripts': [
             'dashboard = pinky_dashboard.server:main',
+            'overhead_calib = pinky_dashboard.overhead_calib:main',
         ],
     },
 )

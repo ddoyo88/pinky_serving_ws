@@ -416,7 +416,7 @@ $('mon-side').addEventListener('click', (e) => {
 });
 // 상부 카메라: rebuilt only when the list / states change; streams only while 관제 is open
 let ohcSig = '';
-document.addEventListener('change', (e) => { if (e.target && e.target.id === 'ohc-markers') updateMonitorStreams(); });
+document.addEventListener('change', (e) => { if (e.target && (e.target.id === 'ohc-markers' || e.target.id === 'ohc-layout')) updateMonitorStreams(); });
 function renderOverhead(s) {
   const cams = (s.fleet && s.fleet.overhead) || [];
   $('ohc-card').hidden = !cams.length;
@@ -444,7 +444,8 @@ function renderOverhead(s) {
 function updateMonitorStreams() {
   const on = currentPage() === 'monitor';
   document.querySelectorAll('[data-ohc]').forEach((img) => {
-    const mk = $('ohc-markers') && $('ohc-markers').checked ? '&markers=1' : '';
+    const mk = ($('ohc-markers') && $('ohc-markers').checked ? '&markers=1' : '')
+      + ($('ohc-layout') && $('ohc-layout').checked ? '&layout=1' : '');
     const want = on ? `/api/overhead/stream?id=${encodeURIComponent(img.dataset.ohc)}&w=960${mk}` : '';
     if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
   });
