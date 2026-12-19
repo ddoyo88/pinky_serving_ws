@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 핑키 서빙 PC용 CycloneDDS 설정 (유니캐스트). 실물 로봇 2대의 IP를 Peer로 둡니다.
+     쓰는 법:  export CYCLONEDDS_URI=file://$HOME/pinky_serving_ws/config/dds/cyclonedds_robots.xml
+     로봇 IP가 바뀌면 아래 두 줄과 config/robots.yaml 의 ssh 를 같이 고치세요.
+     반대로 이 PC의 IP도 두 로봇의 ~/cyclonedds.xml <Peer> 에 있어야 합니다 (README 참고). -->
+<CycloneDDS>
+  <Domain>
+    <General>
+      <Interfaces>
+        <NetworkInterface autodetermine="true"/>
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+    </General>
+    <Discovery>
+      <Peers>
+        <Peer Address="localhost"/>
+        <Peer Address="192.168.204.102"/>  <!-- 서빙 1 노랑 pinky1, domain 37 -->
+        <Peer Address="192.168.204.104"/>  <!-- 서빙 2 파랑 raspi, domain 38 -->
+      </Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

@@ -98,8 +98,10 @@ DDS는 CycloneDDS를 씁니다. 터미널마다 (또는 `~/.bashrc`에):
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 source scripts/sim_env.sh        # 시뮬만 할 때: 루프백 전용 DDS (와이파이 없어도 됨, 실물 로봇과는 통신 안 됨)
 ```
-실물 로봇과 같이 쓸 때는 `config/dds/cyclonedds_robots.example.xml`을 `~/cyclonedds.xml`로 복사해 로봇 IP를 넣고
-`export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml` (로봇 라즈베리파이에도 PC IP를 넣은 같은 파일).
+실물 로봇 2대의 IP는 `config/dds/cyclonedds_robots.xml`(서빙 1 노랑 **192.168.204.102**, 서빙 2 파랑 **192.168.204.104**, 와이파이 `fastcampus_13F`)와
+`config/robots.yaml`의 `ssh`에 있습니다. 실물 모드 대시보드(`--sim` 없이)는 이 파일을 `CYCLONEDDS_URI`로 자동으로 씁니다.
+다른 터미널에서 실물 토픽을 볼 때는 `export CYCLONEDDS_URI=file://$PWD/config/dds/cyclonedds_robots.xml`.
+**반대 방향도 필요:** 이 PC의 IP가 두 로봇 `~/cyclonedds.xml`의 `<Peer>`에 있어야 로봇이 PC로 보냅니다 (아래 5-3 · 다른 PC에서 쓰기).
 
 ### 빠른 시작 (시뮬, 두 대 서빙)
 ```bash
@@ -112,6 +114,22 @@ ros2 run pinky_dashboard dashboard --sim    # 브라우저 http://localhost:8080
 3. 테이블에 도착하면 **음료 가져감** (안 누르면 60 s 뒤) → 루프를 계속 돌아 대기존 → 픽업존이 비면 들어감. 기록 · 통계는 같은 카드 아래.
 
 실물 로봇(서빙 1 = domain 37, 서빙 2 = domain 38)은 `--sim` 없이 `ros2 run pinky_dashboard dashboard` → 실행 탭 **실물로 시작** (`config/robots.yaml`의 `ssh`에 로봇 주소, 키 로그인 필요).
+
+### 다른 PC에서 실물 로봇에 연결하기
+PC와 두 로봇이 같은 와이파이(`fastcampus_13F`)에 있어야 합니다. 로봇 와이파이 · 도메인은 Pinky Studio(블루투스, [pinky_desktop](https://github.com/pinklab-art/pinky_desktop/releases) `.deb`)로 바꿉니다.
+```bash
+git clone --recursive https://github.com/ddoyo88/pinky_serving_ws.git && cd pinky_serving_ws
+# (위 '설치'의 apt 패키지 + colcon build)
+MYIP=$(hostname -I | awk '{print $1}')          # 이 PC의 IP
+ssh-copy-id pinky@192.168.204.102; ssh-copy-id pinky@192.168.204.104   # 로봇 비밀번호는 직접 입력, 한 번만
+for r in 102 104; do                              # 로봇 ~/cyclonedds.xml 에 이 PC를 Peer로 추가 (이미 있으면 그대로)
+  ssh pinky@192.168.204.$r "grep -q $MYIP ~/cyclonedds.xml || sed -i 's#</Peers>#  <Peer Address=\"$MYIP\"/>\n      </Peers>#' ~/cyclonedds.xml"
+done
+source /opt/ros/jazzy/setup.bash && source install/setup.bash
+ros2 run pinky_dashboard dashboard                # 실물 모드, http://localhost:8080 → 실행 탭 '실물로 시작'
+```
+확인: `ROS_DOMAIN_ID=37 CYCLONEDDS_URI=file://$PWD/config/dds/cyclonedds_robots.xml ros2 topic list` (bringup 뒤 `/odom` · `/scan`; 서빙 2는 38).
+로봇 IP가 바뀌면 `config/dds/cyclonedds_robots.xml`과 `config/robots.yaml`의 `ssh`를 같이 고칩니다.
 
 ---
 
@@ -172,7 +190,7 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 
 ### 5-3. Real robot (두 대 실물)
 1. **로봇마다 domain 나누기**: 서빙 1(노랑 pinky1) 라즈베리파이 `export ROS_DOMAIN_ID=37`, 서빙 2(파랑 raspi) `export ROS_DOMAIN_ID=38` (+ 위의 CycloneDDS 설정, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
-2. **대시보드가 bringup을 켜게 하려면** `config/robots.yaml`의 `ssh:`에 `pinky@<로봇 IP>`를 넣고 PC에서 `ssh-copy-id pinky@<로봇 IP>` (비밀번호 없이 키로 접속돼야 함). 비워 두면 실행 탭이 로봇에서 칠 명령만 보여 줌.
+2. **대시보드가 bringup을 켜게 하려면** `config/robots.yaml`의 `ssh:`에 `pinky@<로봇 IP>`를 넣고(지금 .102 · .104, 대시보드가 ssh로 ROS 환경 · CycloneDDS · domain을 직접 설정해 `bringup_robot.launch.xml`을 켬) PC에서 `ssh-copy-id pinky@<로봇 IP>` (비밀번호 없이 키로 접속돼야 함). 비워 두면 실행 탭이 로봇에서 칠 명령만 보여 줌.
 3. **캘리브레이션 탭**(로봇마다): 오도메트리(직진 1 m 줄자 실측 → `wheel_radius`, 720° 회전 → `wheel_separation`) · 카메라(8×6 체커보드 25 mm) · IMU. 결과는 `calibration/<로봇>/pinky_calibration.yaml` — bringup을 저장된 값으로 다시 켬.
 4. **지도**: 실물 카페를 만든 뒤 SLAM(로봇 domain에서 `ros2 launch pinky_navigation map_building.launch.xml`)으로 지도를 만들고 픽업존 · 서빙 위치를 실측해 `cafe_layout.yaml`에 맞춤 (`generate`). 그 전에는 시뮬 지도(`maps/cafe.yaml`)로 시험.
 5. **실행** 탭 → **실물로 시작** (bringup → Nav2 → 서빙 운영). 팔 · 트레이 센서가 각 로봇 domain에 `tray/loaded {"table": "T3"}` · `tray/taken`을 보내면 시뮬과 똑같이 움직임 (`service/state`의 `tables` = 그 로봇이 받을 수 있는 테이블).

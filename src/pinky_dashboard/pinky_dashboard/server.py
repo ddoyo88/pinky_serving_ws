@@ -555,6 +555,12 @@ def main(args=None):
         os.makedirs(opts.data_dir, exist_ok=True)
         with open(robots_path, 'w') as f:
             yaml.safe_dump({'robots': robots}, f, allow_unicode=True, sort_keys=False)
+    if not opts.sim:             # real robots: CycloneDDS unicast peers = the robot IPs (config/dds/cyclonedds_robots.xml)
+        dds = pathlib.Path(opts.robots).parent / 'dds' / 'cyclonedds_robots.xml'
+        if dds.is_file():
+            os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
+            os.environ['CYCLONEDDS_URI'] = f'file://{dds.resolve()}'
+            print(f'[pinky_dashboard] DDS 설정: {dds.resolve()}', flush=True)
     FLEET = Fleet(robots, opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], robots_path)
     FLEET.sim_mode = opts.sim
     print(f"[pinky_dashboard] {'시뮬' if opts.sim else '실물'} 모드: "

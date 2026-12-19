@@ -22,7 +22,7 @@ robots:
     namespace: ''
     color: '#ff5fa2'
     start_pose: pickup_1      # 픽업존 (두산 팔 앞)
-    ssh: ''
+    ssh: pinky@192.168.204.102   # 노랑 pinky1 (fastcampus_13F)
   - id: serving2
     name: 서빙 2
     domain_id: 38             # 파랑 raspi (축구 프로젝트)
@@ -30,4 +30,4 @@ robots:
     namespace: ''
     color: '#4fb3ff'
     start_pose: wait_1        # 픽업 대기존 (픽업존 바로 위)
-    ssh: ''
+    ssh: pinky@192.168.204.104   # 파랑 raspi (fastcampus_13F)

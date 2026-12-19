@@ -159,7 +159,12 @@ class ProcessManager:
         elif item == 'bringup':
             if not robot.get('ssh'):
                 raise RuntimeError(f'{robot["name"]}: config/robots.yaml 에 ssh (예: pinky@192.168.0.11)가 없습니다')
-            remote = (f'export ROS_DOMAIN_ID={robot["domain_id"]}; '
+            # a non-interactive ssh shell skips ~/.bashrc (it returns early), so set the ROS env here
+            remote = ('source /opt/ros/jazzy/setup.bash; '
+                      'source ~/pinky_pro/install/local_setup.bash; '
+                      'export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp; '
+                      '[ -f ~/cyclonedds.xml ] && export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml; '
+                      f'export ROS_DOMAIN_ID={robot["domain_id"]}; '
                       + self.bringup_launch(node))
             # BatchMode: key login only, never a password prompt; -tt: closing ssh stops the remote launch
             cmd = ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', robot['ssh'],
