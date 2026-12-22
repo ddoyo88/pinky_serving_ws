@@ -186,20 +186,49 @@ def oneway_loop(out, c):
     stops = {'pickup_1': 0, 'wait_1': index(xw, y_wait, -math.pi / 2)}
     tb = tray_box(c)
     marks = set()
+
+    def tray(i):                                          # cup holder centre at path point i
+        x, y, yaw = path[i]
+        return x + math.cos(yaw) * tb['x'], y + math.sin(yaw) * tb['x']
+
+    # where each table can be served from: lo = lower aisle + U-turn's lower half, hi = U-turn's upper half +
+    # upper aisle, uturn = the U-turn (a table by the east wall). Never the pickup / waiting lane.
+    part = {'lo': lambda x, y: x > xw + rc - 1e-6 and y < mid - 1e-6,
+            'hi': lambda x, y: x > xw + rc - 1e-6 and y > mid + 1e-6,
+            'uturn': lambda x, y: x >= xc - 1e-6}
     for name, t in c['tables'].items():
-        cx, _ = out.tables[name]
-        up = t.get('aisle', 'lo') == 'hi'
-        yaw = math.pi if up else 0.0
-        k = index(cx + tb['x'] if up else cx - tb['x'], ahi if up else alo, yaw)   # tray centred on the table
+        cx, cy = out.tables[name]
+        ok = part[t.get('aisle', 'lo')]
+        k = min((i for i, (x, y, _) in enumerate(path) if ok(x, y)),
+                key=lambda i: math.hypot(tray(i)[0] - cx, tray(i)[1] - cy))   # cup holder as close to the table as the loop allows
         x, y, yaw = path[k]
         out.poses[f'serve_{name}'] = (x, y, yaw)
         out.serves[f'serve_{name}'] = name
         stops[f'serve_{name}'] = k
-        tx = x + math.cos(yaw) * tb['x']
-        if (round(tx, 3), round(y, 3)) not in marks:
-            marks.add((round(tx, 3), round(y, 3)))
-            out.boxes.append(Box(f'{name}_serve_mark', (tx, y, 0.001), (tb['length'], tb['width'], 0.002),
+        tx, ty_ = tray(k)
+        if (round(tx, 3), round(ty_, 3)) not in marks:
+            marks.add((round(tx, 3), round(ty_, 3)))
+            out.boxes.append(Box(f'{name}_serve_mark', (tx, ty_, 0.001), (tb['length'], tb['width'], 0.002),
                                  PINK, collide=False, alpha=0.8))
+    yz = c.get('zones', {}).get('yield_1')
+    side = None
+    if yz:                                                # 양보존: spur off the lower aisle, back onto the upper one
+        x0, y0, x1, y1 = (mm(v) for v in yz['rect'])
+        px = (x0 + x1) / 2
+        py = (alo + ahi) / 2 + (rear - front) / 2         # footprint centred between the two aisles
+        out.poses['yield_1'] = (px, py, math.pi / 2)
+        n0 = len(pts)
+        ry = mm(L.get('yield_radius', 190))               # wider than the lane corners: the cup holder swings toward T3
+        arc(px - ry, alo + ry, ry, -math.pi / 2, 0)       # east -> north
+        line((px, alo + ry), (px, py))
+        spur_in = [[round(x, 4), round(y, 4), round(a, 4)] for x, y, a in pts[n0:]] + [[round(px, 4), round(py, 4), round(math.pi / 2, 4)]]
+        del pts[n0:]
+        line((px, py), (px, ahi - rc))
+        arc(px - rc, ahi - rc, rc, 0, math.pi / 2)        # north -> west
+        spur_out = [[round(x, 4), round(y, 4), round(a, 4)] for x, y, a in pts[n0:]]
+        del pts[n0:]
+        side = {'pose': [round(px, 4), round(py, 4), round(math.pi / 2, 4)], 'in': spur_in, 'out': spur_out,
+                'from': index(px - ry, alo, 0.0), 'to': index(px - rc, ahi, math.pi)}
     seg = [0.0]
     for a, b in zip(path, path[1:]):
         seg.append(seg[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
@@ -207,6 +236,8 @@ def oneway_loop(out, c):
     out.oneway = {'path': path, 'stops': dict(sorted(stops.items(), key=lambda kv: kv[1])),
                   's': {n: round(seg[k], 3) for n, k in stops.items()}, 'length': round(length, 3),
                   'aisles': [round(alo, 4), round(ahi, 4)]}
+    if side:
+        out.oneway['yield'] = {'yield_1': side}
 
 
 def loop_routes(out, c, table_x, chair_out):

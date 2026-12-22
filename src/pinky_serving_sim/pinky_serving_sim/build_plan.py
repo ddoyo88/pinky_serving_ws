@@ -29,12 +29,14 @@ def load(cfg):
     furniture = [{**f, 'rect': [round(v * 1000, 1) for v in f['rect']]} for f in p.get('furniture', [])]
     stops = {k: (v['x'] * 1000, v['y'] * 1000) for k, v in p.get('poses', {}).items() if k.startswith('serve_')}
     c['_oneway'] = [(q[0] * 1000, q[1] * 1000, q[2]) for q in (p.get('oneway') or {}).get('path', [])]
+    c['_yield'] = [[(q[0] * 1000, q[1] * 1000) for q in y['in'] + y['out']]
+                   for y in ((p.get('oneway') or {}).get('yield') or {}).values()]
     return c, furniture, stops
 
 
 def zone_name(name, oneway=True):
-    if oneway and name in ('pickup_1', 'wait_1'):
-        return {'pickup_1': '픽업존', 'wait_1': '대기존'}[name]
+    if oneway and name in ('pickup_1', 'wait_1', 'yield_1'):
+        return {'pickup_1': '픽업존', 'wait_1': '대기존', 'yield_1': '양보존'}[name]
     return name.replace('pickup_', '픽업 ')
 
 
@@ -94,6 +96,8 @@ def draw_room(ax, c, furniture, stops, labels=True):
             x, y, a = P[k]
             ax.annotate('', (x + 30 * math.cos(a), y + 30 * math.sin(a)), (x, y),
                         arrowprops=dict(arrowstyle='->', color='#22a06b', lw=0.9), zorder=5)
+        for Y in c.get('_yield') or []:                  # 양보존 길: lower aisle -> 양보존 -> upper aisle
+            ax.plot([q[0] for q in Y], [q[1] for q in Y], ls=':', color='#d93333', lw=0.9, zorder=5)
     # the arm, outside the left wall
     arm = c.get('doosan_arm')
     if arm:
@@ -216,7 +220,8 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
         L, R, B, T = walls(r, W, H)
         lc, rc = by.get(f'{name}_chairL_seat', r), by.get(f'{name}_chairR_seat', r)
         side = tables[name].get('serve_side') or tables[name].get('aisle')
-        side = ' · '.join({'down': '아래 통로', 'up': '위 통로', 'lo': '아래 통로 (동쪽으로)', 'hi': '위 통로 (서쪽으로)'}.get(v, v)
+        side = ' · '.join({'down': '아래 통로', 'up': '위 통로', 'lo': '아래 통로 (동쪽으로)', 'hi': '위 통로 (서쪽으로)',
+                                'uturn': 'U턴 (벽 쪽)'}.get(v, v)
                           for v in (side if isinstance(side, list) else [side]))
         cx, cy = tables[name]['center']
         rows.append([name, f'({fmt(cx)}, {fmt(cy)})', fmt(L), fmt(R), fmt(B), fmt(T)]
@@ -224,7 +229,7 @@ def page_overview(pdf, c, furniture, stops, cfg_name, png=None):
     for name, z in c.get('zones', {}).items():
         L, R, B, T = walls(z['rect'], W, H)
         rows.append([zone_name(name, bool(c.get('_oneway'))), f'{fmt(z["rect"][2] - z["rect"][0])}×{fmt(z["rect"][3] - z["rect"][1])} 테이프',
-                     fmt(L), fmt(R), fmt(B), fmt(T)] + (['', ''] if chairs else []) + ['왼쪽 벽에 붙임'])
+                     fmt(L), fmt(R), fmt(B), fmt(T)] + (['', ''] if chairs else []) + ['두 통로 사이 (가운데 줄)' if name.startswith('yield') else '왼쪽 벽에 붙임'])
     if arm:
         rows.append(['팔 받침', f'중심 ({fmt(arm["base"][0])}, {fmt(arm["base"][1])})', f'벽 밖 {fmt(-arm["base"][0])}', '',
                      fmt(arm['base'][1]), fmt(H - arm['base'][1])] + (['', ''] if chairs else []) + ['중심까지 거리'])

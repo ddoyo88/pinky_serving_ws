@@ -280,7 +280,7 @@ function drawMap(s) {
     ctx.fillStyle = col; ctx.font = '600 11px system-ui';
     // pickup_1 -> 픽업 1, pickup_2 -> 픽업 2 (either robot: the free one on the side it comes out on)
     const wn = /^pickup_(\d+)$/.exec(z.name);
-    const one = MAP.oneway ? (z.name === 'wait_1' ? '대기존' : wn ? '픽업존' : null) : null;
+    const one = MAP.oneway ? (z.name === 'wait_1' ? '대기존' : z.name === 'yield_1' ? '양보존' : wn ? '픽업존' : null) : null;
     ctx.fillText(one || (wn ? '픽업 ' + wn[1] : z.name), v.X(x0) + 4, v.Y(y1) + 13);
   });
   // U-turn exits (serve_tour): inner lane = usual way out, outer lane (dashed) = round the give-way pocket
@@ -295,6 +295,10 @@ function drawMap(s) {
         ctx.beginPath(); ctx.moveTo(X + c * L, Y + sn * L); ctx.lineTo(X - c * L / 2 - sn * L / 2, Y - sn * L / 2 + c * L / 2);
         ctx.lineTo(X - c * L / 2 + sn * L / 2, Y - sn * L / 2 - c * L / 2); ctx.closePath(); ctx.fill();
       }
+      // 양보존 길: lower aisle -> 양보존 -> upper aisle (red dotted)
+      Object.values(MAP.oneway.yield || {}).forEach((y) => {
+        ctx.strokeStyle = '#d9333388'; ctx.setLineDash([2, 4]); line(y.in.concat(y.out)); ctx.setLineDash([]);
+      });
     }
     ctx.lineWidth = 1;
     Object.values(MAP.exits || {}).forEach((e) => {
@@ -557,7 +561,7 @@ function renderService(s) {
     const [lbl, cls] = st.state ? (SVC_STATE[st.state] || [st.state, '']) : [st.running ? '시작 중' : '꺼짐', ''];
     q('st').textContent = lbl; q('st').className = 'tag ' + cls;
     if (st.state && st.state !== 'idle') busy += 1;
-    const zname = (z) => (z === 'wait_1' ? '대기존' : v.oneway && z === 'pickup_1' ? '픽업존' : (z || '').replace('pickup_', '픽업 '));
+    const zname = (z) => (z === 'wait_1' ? '대기존' : z === 'yield_1' ? '양보존' : v.oneway && z === 'pickup_1' ? '픽업존' : (z || '').replace('pickup_', '픽업 '));
     let where = [st.table, zname(st.zone)].filter(Boolean).join(' · ');
     if (st.state === 'at_table' && st.until) where += ` · ${Math.max(0, st.until - Date.now() / 1000).toFixed(0)} s 남음`;
     if (st.note) where += ` · ${st.note}`;
