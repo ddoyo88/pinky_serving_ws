@@ -88,8 +88,6 @@ def build_scene(robots, model_dir, urdf_file, world, physics_file, simple_render
             if g.get('name', '').startswith(key) and g.get('group') == '2':
                 g.set('rgba', rgba)
     fp = footprint(yaml.safe_load((PKG / 'config' / 'cafe_layout.yaml').read_text()))
-    x0, x1 = min(p[0] for p in fp), max(p[0] for p in fp)
-    hw = max(abs(p[1]) for p in fp)
     for r in robots:
         pre = r['prefix']
         body = copy.deepcopy(base)
@@ -99,10 +97,13 @@ def build_scene(robots, model_dir, urdf_file, world, physics_file, simple_render
         x, y, yaw = r['spawn']
         body.set('pos', f'{x:.6g} {y:.6g} {SPAWN_Z}')
         body.set('quat', f'{math.cos(yaw / 2):.9g} 0 0 {math.sin(yaw / 2):.9g}')
-        # footprint box: seen by the other robots' lidar (group 3), collides only with other boxes
-        ET.SubElement(body, 'geom', name=pre + 'traffic_box', type='box', group='3',
-                      pos=f'{(x0 + x1) / 2:.4f} 0 0.07', size=f'{(x1 - x0) / 2:.4f} {hw:.4f} 0.07',
-                      contype='4', conaffinity='4', rgba='1 0.6 0.1 0.3')   # alpha 0 = rays skip it; group 3 is hidden anyway
+        # footprint boxes (body, then the narrower cup holder behind it): seen by the other robots' lidar (group 3),
+        # collide only with other boxes. Same shape as the Nav2 footprint, not its bounding box (2026-12-22)
+        (fx, hy), (bx, _), (tx, _), ty = fp[0], fp[2], fp[4], abs(fp[3][1])
+        for nm, a, b, h in (('traffic_box', bx, fx, hy), ('traffic_box_tray', tx, bx, ty)):
+            ET.SubElement(body, 'geom', name=pre + nm, type='box', group='3',
+                          pos=f'{(a + b) / 2:.4f} 0 0.07', size=f'{(b - a) / 2:.4f} {h:.4f} 0.07',
+                          contype='4', conaffinity='4', rgba='1 0.6 0.1 0.3')   # alpha 0 = rays skip it
         wb.append(body)
         for m in motors:
             m2 = copy.deepcopy(m)

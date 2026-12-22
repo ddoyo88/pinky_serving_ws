@@ -69,6 +69,8 @@ def load(share=None):
             'serves': pose_file.get('serves', {}),      # serving stop -> table (a table may have two)
             'exits': pose_file.get('exits', {}),        # U-turn exits per serving stop (inner / outer lane)
             'oneway': pose_file.get('oneway'),          # one-way loop (path, stops, length) or None
+            'ring': pose_file.get('ring'),
+            'free': pose_file.get('free'),              # free driving: own pickup per robot, Nav2 paths              # two-way loop (trips cw / ccw, bay, waiting spots) or None
             'footprint': footprint,
             'source': os.fspath(share / 'maps' / 'cafe.yaml'),
         },

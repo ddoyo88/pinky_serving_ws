@@ -160,7 +160,7 @@ class Fleet:
     def free_pickup(self, node):
         """Pickup zones not taken by another robot (standing in it, or its goal / tour ends there).
         Pickup zones are not fixed per robot: a robot parks in whichever is free (the side it comes out on)."""
-        if self.map and self.map['info'].get('oneway'):
+        if self.map and (self.map['info'].get('oneway') or self.map['info'].get('ring')):
             return self.free_pickup_oneway(node)
         free = []
         rects = [self.zone(n) for n in self.pickup_zones()]

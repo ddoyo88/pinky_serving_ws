@@ -40,7 +40,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.170, y: 0.362, z: 0.0, yaw: -1.571}  # cafe: pickup_1 pose = default spawn (generate.py)
+    initial_pose: {x: 0.173, y: 0.380, z: 0.0, yaw: 0.000}  # cafe: pickup_1 pose = default spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
@@ -184,6 +184,36 @@ controller_server:
       inflation_cost_scaling_factor: 3.0
       approach_velocity_scaling_dist: 0.1
       min_approach_linear_velocity: 0.04
+      use_collision_detection: false   # 2026-12-22: 짧은 곧은 구간(픽업존 · 테이블 드나들기)만, 남은 라이다 자국에 헛 충돌 → collision_monitor 가 실제 스캔으로 지킴
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      max_robot_pose_search_dist: 0.5
+      transform_tolerance: 0.2
+      use_cancel_deceleration: false
+      cancel_deceleration: 3.2
+      interpolate_curvature_after_goal: false
+    # 자유 주행 (2026-12-22, cafe loop.mode free): 가운데 빈 곳을 오가는 짧은 구간 (navfn 경로). 앞만, 짧게 내다보고
+    # (카페가 1.37 m), 목표에 닿으면 제자리에서 방향을 맞춤 (가운데에서만 돌도록 목표는 테이블 · 픽업존 앞).
+    Free:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      stateful: true
+      desired_linear_vel: 0.10
+      allow_reversing: false
+      max_angular_accel: 1.5
+      lookahead_dist: 0.2
+      use_velocity_scaled_lookahead_dist: false
+      min_lookahead_dist: 0.12
+      max_lookahead_dist: 0.3
+      curvature_lookahead_dist: 0.2
+      use_fixed_curvature_lookahead: false
+      use_rotate_to_heading: true
+      rotate_to_heading_min_angle: 0.5
+      rotate_to_heading_angular_vel: 0.6
+      use_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.2
+      regulated_linear_scaling_min_speed: 0.04
+      use_cost_regulated_linear_velocity_scaling: false
+      approach_velocity_scaling_dist: 0.15
+      min_approach_linear_velocity: 0.03
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
       max_robot_pose_search_dist: 0.5
@@ -195,7 +225,7 @@ controller_server:
     # ==========================================================
     # 2. 컨트롤러 서버 공통 설정
     # ==========================================================
-    controller_plugins: ["FollowPath", "UTurn", "Reverse"]           # 메인 주행 플러그인 (위에서 설정한 이름)
+    controller_plugins: ["FollowPath", "UTurn", "Reverse", "Free"]           # 메인 주행 플러그인 (위에서 설정한 이름)
     controller_frequency: 20.0                   # [Hz] 제어 명령(cmd_vel)을 1초에 20번 내보냄
     action_server_result_timeout: 10.0           # [s] 액션 서버 결과 대기 최대 시간
     autostart_node: false                        # 노드 켤 때 자동 활성화 여부
@@ -218,13 +248,28 @@ controller_server:
     # ==========================================================
     # 3. 목표 도달 판별 (Goal Checker)
     # ==========================================================
-    goal_checker_plugins: ["general_goal_checker"]
+    goal_checker_plugins: ["general_goal_checker", "line_goal_checker", "align_goal_checker"]
 
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
-      stateful: true
+      stateful: false                            # 2026-12-22: 앞 구간에서 위치 도착 상태가 남아 다음 목표를 일찍 '도착'으로 끝내지 않게
       xy_goal_tolerance: 0.05                    # [m] cafe: 5 cm (orig 0.25) — 트레이가 테이블 앞에 와야 함
       yaw_goal_tolerance: 0.25                   # [rad] 목표 각도 오차 약 14도 이내면 올바르게 본 것으로 인정
+
+    # 자유 주행 곧은 구간(픽업존 · 테이블 드나들기, serve_tour.py straight) (2026-12-22):
+    #   line  = 곧게 드나들기 끝 · 가운데 구간(Free) 끝: 위치 2 cm (각도는 Reverse 가 제자리에서 못 돌리니 넉넉히)
+    #   align = 곧은 구간 앞뒤 제자리 정렬 (Free 가 돌림): 각도 3도. 14도 비뚤게 서면 다음 회전에서
+    #           트레이 모서리가 40 mm 옆 픽업존 로봇에 닿음
+    line_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      stateful: false
+      xy_goal_tolerance: 0.02
+      yaw_goal_tolerance: 0.25
+    align_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      stateful: false
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.05
 
     # ==========================================================
     # 4. 주행 진척도 검사 (Progress Checker)
@@ -248,6 +293,7 @@ local_costmap:
       rolling_window: true
       width: 3
       height: 3
+      footprint_padding: 0.005   # 자유 주행(2026-12-22): global 과 같게 (기본 0.01이면 플래너 경로가 컨트롤러에 '충돌')
       resolution: 0.01   # cafe: 60 mm serving gap, coarse cells smear tables into the footprint
       #robot_radius: 0.22
       footprint: '[[0.042, 0.055], [0.042, -0.055], [-0.076, -0.055], [-0.076, -0.048], [-0.153, -0.048], [-0.153, 0.048], [-0.076, 0.048], [-0.076, 0.055]]'  # cafe: body + tray (generate.py)
@@ -280,14 +326,14 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      footprint_padding: 0.02
+      footprint_padding: 0.005   # 자유 주행(2026-12-22): 벽 22 mm · 테이블 25 mm 간격에서 시작 · 도착이 막히지 않게 (0.02 → 0.005)
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_footprint
       #robot_radius: 0.22
       footprint: '[[0.042, 0.055], [0.042, -0.055], [-0.076, -0.055], [-0.076, -0.048], [-0.153, -0.048], [-0.153, 0.048], [-0.076, 0.048], [-0.076, 0.055]]'  # cafe: body + tray (generate.py)
-      resolution: 0.02
+      resolution: 0.01   # 자유 주행: 좁은 간격(테이블 2 cm · 벽 2 cm)을 보도록 (0.02 → 0.01)
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       obstacle_layer:
@@ -420,7 +466,7 @@ collision_monitor:
     FootprintApproach:
       type: "polygon"
       action_type: "approach"
-      points: "[[0.047, 0.060], [0.047, -0.060], [-0.158, -0.060], [-0.158, 0.060]]"   # body + tray + 5 mm (generate.py)
+      points: "[[0.047, 0.060], [0.047, -0.060], [-0.081, -0.060], [-0.081, -0.053], [-0.158, -0.053], [-0.158, 0.053], [-0.081, 0.053], [-0.081, 0.060]]"   # footprint (body + tray) + 5 mm (generate.py)
       time_before_collision: 1.0
       simulation_time_step: 0.05
       min_points: 3

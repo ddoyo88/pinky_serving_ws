@@ -577,7 +577,7 @@ function renderService(s) {
     el.querySelectorAll('[data-sload]').forEach((b) => {
       b.disabled = st.state !== 'idle';
       const cross = !!st.zone && !((v.own || {})[st.zone] || []).includes(b.dataset.table);
-      b.hidden = cross;                        // own aisle only: the other aisle's drinks go on the other robot
+      b.hidden = cross && !v.free;             // own aisle only (loops); free driving: any table
       b.title = '';
     });
     el.querySelector('[data-staken]').disabled = st.state !== 'at_table';

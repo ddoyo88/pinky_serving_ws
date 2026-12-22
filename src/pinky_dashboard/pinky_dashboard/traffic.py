@@ -93,7 +93,11 @@ class Traffic:
             P = np.array(ow['path'], float)
             S = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1))))
             self.oneway = {'P': P, 'S': S, 'L': float(ow.get('length') or S[-1])}
-        self.enabled = bool(self.spots or self.oneway)
+        self.ring = None
+        rg = info.get('ring') or None
+        if rg and rg.get('trips'):
+            self.ring = Ring(rg)
+        self.enabled = bool(self.spots or self.oneway or self.ring)
         self.episode = None
         self.cool_until = 0.0
         self.events = collections.deque(maxlen=40)
@@ -102,7 +106,7 @@ class Traffic:
 
     # ------------------------------------------------------------------ public
     def set_enabled(self, on):
-        if on and not self.spots and not self.oneway:
+        if on and not self.spots and not self.oneway and not self.ring:
             raise RuntimeError('poses.yaml 에 yield(양보 자리)가 없습니다 (generate 다시 실행)')
         self.enabled = bool(on)
         self.event('교통 정리 켬' if on else '교통 정리 끔 (진행 중인 양보는 끝까지 함)')
@@ -110,8 +114,9 @@ class Traffic:
 
     def state(self):
         e = self.episode
-        return {'enabled': self.enabled, 'available': bool(self.spots or self.oneway),
-                'mode': 'oneway' if self.oneway else 'pockets',
+        return {'enabled': self.enabled, 'available': bool(self.spots or self.oneway or self.ring),
+                'mode': 'ring' if self.ring else 'oneway' if self.oneway else 'pockets',
+                'ring': self.ring.view if self.ring else None,
                 'episode': e and {'yield': e['y'].robot['id'], 'pass': e['x'].robot['id'], 'mode': e['mode'],
                                   'spot': e['spot'], 'since': e['start']},
                 'events': list(self.events)}
@@ -141,6 +146,9 @@ class Traffic:
             for n in self.fleet.nodes.values():
                 n.set_pickup_free(free(n))
         nodes = list(self.fleet.nodes.values())
+        if self.ring:
+            self.ring.tick(self, nodes)
+            return
         if self.oneway:
             self.follow_tick(nodes)
             return
@@ -623,3 +631,295 @@ class Traffic:
         x.traffic = None
         self.episode = None
         self.cool_until = time.time() + COOLDOWN
+
+
+RING_NEAR_BRANCH = 0.40   # m before the bay branch: the meeting is decided (bay or go) from here
+RING_STOP_BRANCH = 0.08   # m before the branch: a robot that must not go on yet is held here
+RING_PASSED = 0.30        # m into its second aisle: the passer is clear of the U-turn (the bay robot may come out)
+RING_PENALTY = 1.5        # m added to the way where the other robot, same way, stops before our table
+
+
+class Ring:
+    """Traffic on the two-way loop (poses.yaml ring, 2026-12-22): which way a loaded robot leaves (traffic/ring "go"),
+    who turns into the bay when two robots would meet head-on ("bay"), who stops short of the U-turn meanwhile
+    (traffic/hold "wait"), the gap behind a robot going the same way, and when a waiting robot may back into the
+    pickup spot ("enter"). An aisle carries one direction at a time; the only place to pass is the bay."""
+
+    def __init__(self, rg):
+        self.trips = {}
+        for d, t in rg['trips'].items():
+            P = np.array(t['path'], float)
+            sec = {name: i0 for name, i0 in t['sections']}
+            names = [n for n, _ in t['sections']]
+            self.trips[d] = {'P': P, 'S': np.array(t['s'], float), 'sec': sec, 'order': names,
+                             'stops': t['stops'], 'bay': t['bay']}
+        self.pick = rg['pickup']
+        self.waits = {'wait_hi': rg['wait_hi'], 'wait_lo': rg['wait_lo']}
+        self.k = {}               # robot id -> last trip index (projection keeps going forwards)
+        self.yielder = None       # (yielder id, passer id) while a meeting is being sorted out
+        self.queued_since = {}
+        self.view = {}
+
+    # ---------------------------------------------------------------- where each robot is
+    @staticmethod
+    def aisles(d):
+        return ('ua', 'la') if d == 'cw' else ('la', 'ua')
+
+    def index(self, node, d, p):
+        T = self.trips[d]
+        P = T['P']
+        rid = node.robot['id']
+        k0 = self.k.get((rid, d), 0)
+        lo, hi = max(0, k0 - 15), min(len(P), k0 + 80)
+        seg = P[lo:hi]
+        dist = np.linalg.norm(seg[:, :2] - np.array(p[:2]), axis=1)
+        dy = np.abs(np.arctan2(np.sin(seg[:, 2] - p[2]), np.cos(seg[:, 2] - p[2])))
+        dist = dist + np.where(dy > 1.3, 0.3, 0.0)
+        j = int(dist.argmin())
+        if dist[j] > 0.15:                                 # lost: search the whole trip
+            dist = np.linalg.norm(P[:, :2] - np.array(p[:2]), axis=1) + \
+                np.where(np.abs(np.arctan2(np.sin(P[:, 2] - p[2]), np.cos(P[:, 2] - p[2]))) > 1.3, 0.3, 0.0)
+            j, lo = int(dist.argmin()), 0
+            if dist[j] > 0.2:
+                return None
+        k = lo + j
+        self.k[(rid, d)] = k
+        return k
+
+    def info(self, node):
+        svc = node.service or {}
+        st = svc.get('state') or ''
+        d = svc.get('dir')
+        p = node.map_pose()
+        out = {'node': node, 'id': node.robot['id'], 'name': node.robot['name'], 'state': st, 'dir': None,
+               'phase': 'station', 'pose': p, 'table': svc.get('table')}
+        if st in ('idle', 'ready', 'queued', 'moving') or d not in self.trips or not p:
+            if st not in ('to_table', 'at_table', 'returning', 'bay'):
+                for key in list(self.k):
+                    if key[0] == out['id']:
+                        del self.k[key]
+            out['zone'] = svc.get('zone')
+            return out
+        T = self.trips[d]
+        k = self.index(node, d, p)
+        if k is None:
+            return out
+        a1, a2 = self.aisles(d)
+        sec = T['sec']
+        if st == 'bay':
+            ph = 'bay'
+        elif k < sec[a1]:
+            ph = 'out'
+        elif k < sec['u']:
+            ph = 'a1'
+        elif k < sec[a2]:
+            ph = 'u'
+        elif k < sec['wl' if d == 'cw' else 'wu']:
+            ph = 'a2'
+        else:
+            ph = 'home'
+        ks = T['stops'].get(f'serve_{out["table"]}') if out['table'] else None
+        pending = ks if st == 'to_table' and ks is not None and ks >= k - 3 else None
+        b = T['bay']
+        out.update(dir=d, k=k, s=float(T['S'][k]), phase=ph, a1=a1, a2=a2, pending=pending,
+                   to_branch=float(T['S'][b['branch']] - T['S'][k]),
+                   can_bay=pending is None or not (sec['u'] <= pending < sec[a2]),
+                   parked=bool(p and math.hypot(p[0] - b['park'][0], p[1] - b['park'][1]) < 0.06))
+        return out
+
+    def holds(self, r):
+        """aisle / end-section claims of a robot: {section: direction}"""
+        if r['dir'] is None:
+            return {}
+        d, ph = r['dir'], r['phase']
+        west_out, west_in = ('wu', 'wl') if d == 'cw' else ('wl', 'wu')
+        if ph == 'out':
+            return {west_out: d, r['a1']: d}
+        if ph == 'a1':
+            return {r['a1']: d}
+        if ph == 'bay':
+            return {} if r['parked'] else {r['a1']: d}
+        if ph == 'u':
+            return {'u': d, r['a2']: d}
+        if ph == 'a2':
+            return {r['a2']: d}
+        if ph == 'home':
+            return {west_in: d}
+        return {}
+
+    # ---------------------------------------------------------------- decisions
+    def tick(self, traffic, nodes):
+        R = [self.info(n) for n in nodes]
+        cmd = {r['id']: dict(r['node'].ring_cmd or {'go': '', 'bay': False, 'enter': False}) for r in R}
+        hold = {r['id']: '' for r in R}
+        why = {}
+        on = traffic.enabled
+        for r in R:                                       # stale commands once a trip is over
+            if r['state'] in ('idle', 'queued', 'moving'):
+                cmd[r['id']]['go'] = ''
+            if r['state'] not in ('to_table', 'at_table', 'returning', 'bay'):
+                cmd[r['id']]['bay'] = False
+            if r['state'] != 'queued':
+                cmd[r['id']]['enter'] = False
+                self.queued_since.pop(r['id'], None)
+            else:
+                self.queued_since.setdefault(r['id'], time.time())
+        claims = {}
+        for r in R:
+            for sec_, d in self.holds(r).items():
+                claims.setdefault(sec_, []).append((d, r['id']))
+
+        def against(sec_, d, me):                         # someone else holds this section the other way
+            return [rid for dd, rid in claims.get(sec_, []) if dd != d and rid != me]
+
+        if not on:                                        # traffic off: shorter way, go in when free, no holds
+            for r in R:
+                if r['state'] == 'ready' and not cmd[r['id']]['go']:
+                    cmd[r['id']]['go'] = self.shorter(r['table'])
+                if r['state'] == 'queued':
+                    cmd[r['id']]['enter'] = True
+            return self.apply(traffic, R, cmd, hold, why)
+
+        others = lambda r: [o for o in R if o['id'] != r['id']]   # noqa: E731
+        # 1) the way out for a loaded robot
+        for r in R:
+            if r['state'] != 'ready' or cmd[r['id']]['go']:
+                continue
+            best = None
+            for d in ('cw', 'ccw'):
+                a1, a2 = self.aisles(d)
+                west = 'wu' if d == 'cw' else 'wl'
+                if against(west, d, r['id']) or against(a1, d, r['id']):
+                    continue
+                T = self.trips[d]
+                ks = T['stops'][f'serve_{r["table"]}']
+                cost = float(T['S'][ks])
+                for o in others(r):
+                    if o['dir'] == d and o['phase'] in ('out', 'a1') and o['state'] == 'at_table':
+                        cost += RING_PENALTY                  # it stands in our aisle: the other way round
+                    if o['dir'] and o['dir'] != d and o['phase'] in ('out', 'a1', 'bay', 'u'):
+                        mine_u = T['sec']['u'] <= ks < T['sec'][a2]
+                        if mine_u and not o['can_bay']:
+                            cost = math.inf               # we would meet and neither could step aside
+                if best is None or cost < best[0]:
+                    best = (cost, d)
+            if best and best[0] < math.inf:
+                cmd[r['id']]['go'] = best[1]
+                traffic.event(f'{r["name"]}: {r["table"]} — {"위로 (cw)" if best[1] == "cw" else "아래로 (ccw)"} 출발',
+                              (r['node'],))
+            else:
+                why[r['id']] = '출발 기다림 (길이 막힘)'
+        # 2) two robots coming at each other from the two aisles: one into the bay, the other waits short of the U
+        movers = [r for r in R if r['phase'] in ('out', 'a1', 'bay', 'u')]
+        pair = None
+        for i, a in enumerate(movers):
+            for b in movers[i + 1:]:
+                if a['dir'] != b['dir']:
+                    pair = (a, b)
+        if self.yielder:
+            ids = {r['id']: r for r in R}
+            y, x = ids.get(self.yielder[0]), ids.get(self.yielder[1])
+            if not y or not x or y['phase'] not in ('out', 'a1', 'bay') or self.done_passing(x):
+                if y and y['phase'] == 'bay' or (y and cmd[y['id']]['bay']):
+                    traffic.event(f'{y["name"]}: 양보존에서 나감', (y['node'],))
+                if y:
+                    cmd[y['id']]['bay'] = False
+                self.yielder = None
+        if pair and not self.yielder:
+            a, b = pair
+            y = self.pick_yielder(a, b)
+            if y:
+                x = b if y is a else a
+                self.yielder = (y['id'], x['id'])
+                traffic.event(f'{y["name"]} → 양보존 (마주 오는 {x["name"]} 먼저)', (y['node'], x['node']))
+            else:
+                for r in (a, b):                          # nobody can step aside: both stop short of the U-turn
+                    if r['phase'] in ('out', 'a1') and r['to_branch'] < RING_NEAR_BRANCH:
+                        hold[r['id']] = 'wait'
+                        why[r['id']] = '마주 오는 로봇 — 양보존 못 씀'
+        if self.yielder:
+            ids = {r['id']: r for r in R}
+            y, x = ids[self.yielder[0]], ids[self.yielder[1]]
+            cmd[y['id']]['bay'] = True
+            if y['phase'] in ('out', 'a1') and not y['can_bay'] and y['to_branch'] < RING_STOP_BRANCH:
+                hold[y['id']] = 'wait'
+            # the passer stops short of the U-turn until the yielder is parked in the bay (or still far from it)
+            if x['phase'] in ('out', 'a1') and x['to_branch'] < RING_NEAR_BRANCH and not (y['phase'] == 'bay' and y['parked']):
+                far = y['phase'] in ('out', 'a1') and y['to_branch'] > x['to_branch'] + 0.6 and y['state'] != 'at_table'
+                if not far and x['to_branch'] < RING_STOP_BRANCH + 0.04:   # (far behind: it turns in after we pass)
+                    hold[x['id']] = 'wait'
+                    why[x['id']] = f'{y["name"]} 양보존 들어갈 때까지'
+        # 3) the same way: keep the gap along the trip
+        for r in R:
+            if r['dir'] is None or hold[r['id']]:
+                continue
+            for o in others(r):
+                if o['dir'] == r['dir'] and o['phase'] != 'bay' and r['phase'] != 'bay':
+                    gap = o['s'] - r['s']
+                    limit = FOLLOW_HOLD if not r['node'].traffic else FOLLOW_GO
+                    if 0.01 < gap < limit:
+                        hold[r['id']] = 'wait'
+                        why[r['id']] = f'앞의 {o["name"]}와 간격 {gap:.2f} m'
+        # 3b) coming home while the other robot leaves on that side
+        for r in R:
+            if r['phase'] == 'a2' and not hold[r['id']]:
+                west_in = 'wl' if r['dir'] == 'cw' else 'wu'
+                T = self.trips[r['dir']]
+                if against(west_in, r['dir'], r['id']) and T['S'][T['sec'][west_in]] - r['s'] < 0.30:
+                    hold[r['id']] = 'wait'
+                    why[r['id']] = '돌아오는 쪽에서 다른 로봇이 나가는 중'
+        # 4) a waiting robot backs into the pickup spot when it is free
+        busy = any(o['state'] in ('idle', 'ready', 'moving') or o['phase'] == 'out' for o in R)
+        q = sorted((t0, rid) for rid, t0 in self.queued_since.items())
+        if q and not busy:
+            cmd[q[0][1]]['enter'] = True
+        return self.apply(traffic, R, cmd, hold, why)
+
+    def pick_yielder(self, a, b):
+        """who turns into the bay: one already in it or committed (in the U-turn = the other), else one that can (no table
+        on the U-turn still to serve), preferring the one moving (not standing at a table), then the one nearer the bay"""
+        for r, o in ((a, b), (b, a)):
+            if r['phase'] == 'bay':
+                return r
+        for r, o in ((a, b), (b, a)):
+            if r['phase'] == 'u':
+                return o if o['can_bay'] else None
+        ok = [r for r in (a, b) if r['can_bay']]
+        if not ok:
+            return None
+        if len(ok) == 1:
+            return ok[0]
+        moving = [r for r in ok if r['state'] != 'at_table']
+        if len(moving) == 1:
+            return moving[0]
+        return min(ok, key=lambda r: r['to_branch'])
+
+    def done_passing(self, x):
+        """the passer is clear of the U-turn (in its second aisle far enough, back home, or off the trip)"""
+        if x['phase'] in ('station', 'home'):
+            return True
+        if x['phase'] == 'a2':
+            T = self.trips[x['dir']]
+            return x['s'] - T['S'][T['sec'][x['a2']]] > RING_PASSED
+        return False
+
+    def shorter(self, table):
+        return min(self.trips, key=lambda d: float(self.trips[d]['S'][self.trips[d]['stops'][f'serve_{table}']]))
+
+    def apply(self, traffic, R, cmd, hold, why):
+        for r in R:
+            n = r['node']
+            n.set_ring(cmd[r['id']])
+            h = hold[r['id']]
+            cur = n.traffic.get('mode') if n.traffic else None
+            if h and cur != 'ring':
+                n.traffic = {'role': 'pause', 'mode': 'ring', 'with': why.get(r['id'], ''), 'since': time.time()}
+                traffic.event(f'{r["name"]}: 멈춤 — {why.get(r["id"], "")}', (n,))
+                n.set_hold('wait')
+            elif not h and cur == 'ring':
+                n.traffic = None
+                n.set_hold('')
+                traffic.event(f'{r["name"]} 다시 출발', (n,))
+        self.view = {r['id']: {'phase': r['phase'], 'dir': r['dir'], 'cmd': cmd[r['id']], 'hold': hold[r['id']],
+                               'why': why.get(r['id'], '')} for r in R}
+        self.view['yielder'] = self.yielder

@@ -217,6 +217,9 @@ class RobotNode(Node):
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pickup_pub = self.create_publisher(String, 'traffic/pickup_free', QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.ring_pub = self.create_publisher(String, 'traffic/ring', QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.ring_cmd = None            # two-way loop: {"go": "cw"|"ccw"|"", "bay": bool, "enter": bool} (traffic/ring)
         self.traffic = None             # this robot's part in a give-way episode (set by the traffic manager)
         self.route = []                 # serve_tour: current goal + every later stop (traffic/route, latched)
         self.route_pocket = ''          # serve_tour: give-way pocket it can still take ('' = none now)
@@ -433,6 +436,12 @@ class RobotNode(Node):
         if data != getattr(self, '_pickup_free', None):
             self._pickup_free = data
             self.pickup_pub.publish(String(data=data))
+
+    def set_ring(self, cmd):
+        """Two-way loop: the way to take, the bay, entering the pickup spot (traffic/ring, JSON, latched)."""
+        if cmd != self.ring_cmd:
+            self.ring_cmd = dict(cmd)
+            self.ring_pub.publish(String(data=json.dumps(cmd)))
 
     def set_hold(self, value):
         self.hold = value

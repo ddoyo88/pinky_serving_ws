@@ -97,7 +97,7 @@ class Service:
     def __init__(self, fleet):
         self.fleet = fleet
         self.stamp = None
-        self.sides, self.zones = {}, []
+        self.sides, self.zones, self.free = {}, [], None
         self.trips = []                 # records, oldest first
         self.open = {}                  # robot -> the trip in progress
         self.last = {}                  # robot -> last service/state seen (by its 't')
@@ -131,6 +131,7 @@ class Service:
         info = self.fleet.map['info'] if self.fleet.map else {}
         self.sides = sides(info)
         self.zones = sorted(n for n in info.get('poses', {}) if n.startswith('pickup_'))
+        self.free = info.get('free') or None
         self.stamp = stamp or 0
 
     # ------------------------------------------------------------------ API
@@ -150,7 +151,7 @@ class Service:
         if st.get('state') != 'idle':
             raise RuntimeError(f"{node.robot['name']}: 픽업존에서 기다리는 중이 아닙니다 ({st.get('state') or '서빙 운영 꺼짐'})")
         zone = st.get('zone')
-        if zone and table not in self.own_tables(zone):   # 규칙(2026-12-18): 자기 통로 테이블 음료만
+        if zone and not self.free and table not in self.own_tables(zone):   # 규칙(2026-12-18): 자기 통로 테이블 음료만 (자유 주행은 아무 테이블)
             raise RuntimeError(f"{node.robot['name']}: {table}은(는) 건너편 통로 테이블입니다 — "
                                f"{zone.replace('pickup_', '픽업 ')}에는 {', '.join(self.own_tables(zone))} 음료만 올립니다")
         node.tray_loaded(table, by)
@@ -165,7 +166,10 @@ class Service:
         return True
 
     def own_tables(self, zone):
-        """Tables served from this pickup zone's own aisle (no crossing): the only drinks put on its tray."""
+        """Tables served from this pickup zone's own aisle (no crossing): the only drinks put on its tray.
+        Free driving (2026-12-22): any table from either pickup spot."""
+        if self.free:
+            return sorted(self.sides)
         return sorted(t for t, opts in self.sides.items() if zone in {o[0] for o in opts})
 
     def reset_stats(self):
@@ -196,8 +200,9 @@ class Service:
             robots = {rid: {**self.state_of(rid), 'running': self.fleet.procs.running(rid, 'serve_tour')}
                       for rid in self.fleet.order}
             info = self.fleet.map['info'] if self.fleet.map else {}
-            return {'robots': robots, 'tables': sorted(self.sides), 'oneway': bool(info.get('oneway')),
+            return {'robots': robots, 'tables': sorted(self.sides), 'oneway': bool(info.get('oneway') or info.get('ring')), 'ring': bool(info.get('ring')),
                     'own': {z: self.own_tables(z) for z in self.zones},
+                    'free': bool(self.free),
                     'sides': {t: [{'side': s, 'return': r, 'stop': st} for s, r, st in o] for t, o in self.sides.items()},
                     'trips': [dict(t) for t in self.trips[-KEEP:]],
                     'stats': stats(self.history, self.fleet.order)}

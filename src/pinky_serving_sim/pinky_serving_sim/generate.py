@@ -50,7 +50,8 @@ def write_map(lay, yaml_path):
     w, h = round((fw + 2 * MARGIN) / RES), round((fh + 2 * MARGIN) / RES)
     grid = np.full((h, w), 254, np.uint8)          # free
     for b in lay.boxes:
-        if not b.collide or not (b.center[2] - b.size[2] / 2 <= LIDAR_Z <= b.center[2] + b.size[2] / 2):
+        chair = '_chair' in b.name                   # 의자: 좌판 아래로 로봇이 못 들어가니 높이와 상관없이 지도에 (라이다는 등받이만 봄)
+        if not b.collide or not (chair or b.center[2] - b.size[2] / 2 <= LIDAR_Z <= b.center[2] + b.size[2] / 2):
             continue
         c0 = math.floor((b.center[0] - b.size[0] / 2 + MARGIN) / RES + 1e-6)
         c1 = math.ceil((b.center[0] + b.size[0] / 2 + MARGIN) / RES - 1e-6)
@@ -75,13 +76,18 @@ def update_nav2_footprint(lay, path):
     import re
     fp = str(footprint(lay.raw))
     text, n = re.subn(r"footprint: '\[\[.*?\]\]'.*", f"footprint: '{fp}'  # cafe: body + tray (generate.py)", path.read_text())
-    # collision monitor FootprintApproach: bounding box of body + tray + 5 mm (a stale, bigger box reaches
-    # into the wall behind a parked robot and blocks every move)
-    fx = [p[0] for p in footprint(lay.raw)]
-    hy = max(abs(p[1]) for p in footprint(lay.raw)) + 0.005
-    box = f'[[{max(fx) + 0.005:.3f}, {hy:.3f}], [{max(fx) + 0.005:.3f}, {-hy:.3f}], [{min(fx) - 0.005:.3f}, {-hy:.3f}], [{min(fx) - 0.005:.3f}, {hy:.3f}]]'
+    # collision monitor FootprintApproach: the footprint (body + narrower tray) grown 5 mm. Not its bounding box:
+    # the box's rear corners are 7 mm wider than the tray, and two robots parked 40 mm apart in the pickup spots
+    # then 'collide' at a few degrees of heading error (2026-12-22)
+    e = 0.005
+    fp = footprint(lay.raw)
+    (f, hw), (rear, _), (tr, _) = fp[0], fp[2], fp[4]
+    tw = abs(fp[3][1])
+    poly = [[f + e, hw + e], [f + e, -hw - e], [rear - e, -hw - e], [rear - e, -tw - e], [tr - e, -tw - e],
+            [tr - e, tw + e], [rear - e, tw + e], [rear - e, hw + e]]
+    box = '[' + ', '.join(f'[{x:.3f}, {y:.3f}]' for x, y in poly) + ']'
     text = re.sub(r'(FootprintApproach:\n(?:.*\n)*?\s*points: )"\[\[.*?\]\]".*',
-                  lambda m: m.group(1) + f'"{box}"   # body + tray + 5 mm (generate.py)', text)
+                  lambda m: m.group(1) + f'"{box}"   # footprint (body + tray) + 5 mm (generate.py)', text)
     x, y, yaw = lay.poses['pickup_1']
     text = re.sub(r'initial_pose: \{.*', f'initial_pose: {{x: {x:.3f}, y: {y:.3f}, z: 0.0, yaw: {yaw:.3f}}}'
                   '  # cafe: pickup_1 pose = default spawn (generate.py)', text)
@@ -118,6 +124,16 @@ def write_poses(lay, path):
                  '#   each named pose, s = distance along the loop (m), length = loop length (traffic keeps the gap along it)\n')
         data['oneway'] = {k: v for k, v in lay.oneway.items() if k != 'path'}
         data['oneway']['path'] = lay.oneway['path']
+    if lay.ring:
+        text += ('# ring: two-way loop (loop.mode ring). trips cw (up first) / ccw (down first): path [x, y, yaw] ~2 cm, sections\n'
+                 '#   [name, first index] (wu / wl west ends, ua / la aisles, u U-turn), stops = path index, s = distance along it,\n'
+                 '#   back = backwards into the waiting spot, bay = in / out of the 양보존 (branch / join = trip path index);\n'
+                 '#   enter.hi / lo = waiting spot -> pickup: fwd (forwards arc) then rev (backwards, facing east)\n')
+        data['ring'] = lay.ring
+    if lay.free:
+        text += ('# free: free driving (loop.mode free) — every robot has its own pickup spot (pickups, in robot order);\n'
+                 '#   Nav2 plans each trip to front_<pickup> (facing east), then the robot backs back_in m straight in\n')
+        data['free'] = lay.free
     if lay.lanes:
         text += '# lanes: one-robot sections [x0, y0, x1, y1] (aisles, east passage) — two robots meeting here cannot pass\n'
         data['lanes'] = lay.lanes
@@ -162,6 +178,20 @@ def draw_preview(lay, path):
         for a_, b_ in ((P['loop_west_lo'], lo), (lo, hi), (hi, P['loop_west_hi'])):
             ax.annotate('', b_[:2], a_[:2], arrowprops=dict(arrowstyle='<->', color='#2a7', lw=1.4, ls='--'))
         ax.text(lo[0] - 0.05, (lo[1] + hi[1]) / 2, 'loop', rotation=90, ha='right', va='center', fontsize=8, color='#2a7')
+    if lay.ring:     # two-way loop: cw green, ccw purple, bay red dotted
+        for name, col in (('cw', '#2a7'), ('ccw', '#a3c')):
+            t = lay.ring['trips'][name]
+            P = t['path'] + t['back']
+            ax.plot([p[0] for p in P], [p[1] for p in P], '--', color=col, lw=1.0)
+            for k in range(10, len(t['path']), 25):
+                x, y, yaw = t['path'][k]
+                ax.annotate('', (x + 0.03 * math.cos(yaw), y + 0.03 * math.sin(yaw)), (x, y),
+                            arrowprops=dict(arrowstyle='->', color=col, lw=1.2))
+            B = t['bay']['in'] + t['bay']['out']
+            ax.plot([p[0] for p in B], [p[1] for p in B], ':', color='#d33', lw=1.0)
+        for h in ('hi', 'lo'):
+            E_ = lay.ring['enter'][h]['fwd'] + lay.ring['enter'][h]['rev']
+            ax.plot([p[0] for p in E_], [p[1] for p in E_], ':', color='#36c', lw=1.0)
     if lay.oneway:   # the one-way loop with direction arrows
         P = lay.oneway['path']
         ax.plot([p[0] for p in P] + [P[0][0]], [p[1] for p in P] + [P[0][1]], '--', color='#2a7', lw=1.2)
@@ -209,6 +239,10 @@ def main():
     if lay.routes:
         print(f'loop corner x {lay.poses["loop_east_lo"][0]:.3f} m, turning room {lay.loop_margin * 1000:+.0f} mm · '
               f'west end x {lay.poses["loop_west_lo"][0]:.3f} m, turning room {lay.west_margin * 1000:+.0f} mm (after padding; < 0 = cannot turn)')
+    if lay.ring:
+        for name, t in lay.ring['trips'].items():
+            print(f'ring {name} {t["length"]:.2f} m · stops (m): ' + ', '.join(
+                f'{n} {t["s"][k]:.2f}' for n, k in sorted(t['stops'].items(), key=lambda kv: kv[1])))
     if lay.oneway:
         print(f'one-way loop {lay.oneway["length"]:.2f} m · stops (m along it): '
               + ', '.join(f'{n} {v:.2f}' for n, v in sorted(lay.oneway['s'].items(), key=lambda kv: kv[1])))
