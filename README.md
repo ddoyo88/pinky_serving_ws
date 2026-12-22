@@ -2,6 +2,27 @@
 
 > 이 README는 로보틱스 실전 프로젝트 문서화 가이드의 6대 목차(요약·시연 → 아키텍처 → 환경 → 설치 → 실행 → 문제 해결) 순서로 정리되어 있습니다. 기획·설계·검증 기록은 [docs/README.md](docs/README.md)에서 찾을 수 있습니다.
 
+## 빠른 실행 (처음 받은 PC에서 시뮬 띄우기)
+
+Ubuntu 24.04 + [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)(`ros-jazzy-desktop`)가 있는 PC에서:
+
+```bash
+git clone --recurse-submodules https://github.com/ddoyo88/pinky_serving_ws.git
+cd pinky_serving_ws
+bash scripts/setup.sh      # 처음 한 번: apt · rosdep · pip(MuJoCo) 설치 + 빌드 (sudo 비밀번호 입력, 10분쯤)
+bash scripts/run.sh        # 시뮬 대시보드 켜기 (와이파이 없어도 됨)
+```
+
+1. 브라우저에서 **http://localhost:8080** 을 엽니다 (같은 와이파이의 다른 기기는 `http://<이 PC IP>:8080`).
+2. **실행** 탭 → **시뮬로 시작**: MuJoCo 카페(로봇 2대) → 두 대 Nav2 → 두 대 서빙 운영까지 차례로 켜짐 (약 30 s, 단계가 모두 '완료'가 될 때까지). 서빙 1은 픽업존, 서빙 2는 대기존.
+   `bash scripts/run.sh --start`로 켜면 이 버튼까지 자동으로 누릅니다.
+3. **명령** 탭 → 서빙 운영 카드: 픽업존 로봇의 **음료 올림 → T1…T6** → 일방통행 루프로 출발 → 테이블에서 **음료 가져감** (안 누르면 60 s 뒤) → 대기존 → 픽업존.
+4. **관제** 탭에서 두 대 위치 · 경로를, 끄기는 터미널에서 **Ctrl+C** (대시보드가 켠 시뮬 · Nav2도 같이 꺼짐).
+
+실물 로봇 2대는 `bash scripts/run.sh --real` → 실행 탭 **실물로 시작** ([다른 PC에서 실물 로봇에 연결하기](#다른-pc에서-실물-로봇에-연결하기) 먼저).
+
+---
+
 ## 1. 한 줄 요약 & 시연
 
 ![MuJoCo 카페 장면 (예전 1800 × 1200 배치 화면 — 지금 배치는 아래 평면도 · 배치 PDF): 테이블 5 (양보 자리는 가운데 줄 벽 쪽, 회색) · 의자 10 · 픽업 1·2(파랑, 두산 팔 아래) · 서빙 정지 위치(분홍)](docs/assets/cafe_mujoco.png)
@@ -74,10 +95,10 @@ git clone --recurse-submodules https://github.com/ddoyo88/pinky_serving_ws.git
 cd pinky_serving_ws
 # (이미 받았는데 src/pinky_pro 가 비어 있으면) git submodule update --init
 
-# 2) 의존성
+# 2) 의존성 (ros-jazzy-rmw-cyclonedds-cpp 없으면 'librmw_cyclonedds_cpp.so' 오류)
 sudo apt update
 sudo apt install -y python3-rosdep python3-colcon-common-extensions \
-     ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-slam-toolbox   # cyclonedds 없으면 'librmw_cyclonedds_cpp.so' 오류 \
+     ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-rmw-cyclonedds-cpp ros-jazzy-slam-toolbox \
      python3-opencv python3-matplotlib python3-numpy python3-yaml python3-scipy python3-pil
 sudo rosdep init 2>/dev/null; rosdep update
 source /opt/ros/jazzy/setup.bash
@@ -104,9 +125,9 @@ source scripts/sim_env.sh        # 시뮬만 할 때: 루프백 전용 DDS (와�
 **반대 방향도 필요:** 이 PC의 IP가 두 로봇 `~/cyclonedds.xml`의 `<Peer>`에 있어야 로봇이 PC로 보냅니다 (아래 5-3 · 다른 PC에서 쓰기).
 
 ### 빠른 시작 (시뮬, 두 대 서빙)
+`bash scripts/run.sh`(맨 위 [빠른 실행](#빠른-실행-처음-받은-pc에서-시뮬-띄우기))와 같은 것을 직접 치면:
 ```bash
-source /opt/ros/jazzy/setup.bash && source install/setup.bash
-source scripts/sim_env.sh
+source scripts/sim_env.sh                   # ROS · install · 루프백 DDS
 ros2 run pinky_dashboard dashboard --sim    # 브라우저 http://localhost:8080 (--sim = 시뮬 도메인 47 · 48)
 ```
 1. **실행** 탭 → **시뮬로 시작**: MuJoCo 카페(2대) → 두 대 Nav2 → 두 대 서빙 운영까지 자동 (약 30 s, 단계가 모두 '완료'가 될 때까지). 서빙 1은 픽업존, 서빙 2는 대기존에서 시작.
@@ -126,7 +147,7 @@ for r in 102 104; do                              # 로봇 ~/cyclonedds.xml 에 
   ssh pinky@192.168.204.$r "grep -q $MYIP ~/cyclonedds.xml || sed -i 's#</Peers>#  <Peer Address=\"$MYIP\"/>\n      </Peers>#' ~/cyclonedds.xml"
 done
 source /opt/ros/jazzy/setup.bash && source install/setup.bash
-ros2 run pinky_dashboard dashboard                # 실물 모드, http://localhost:8080 → 실행 탭 '실물로 시작'
+bash scripts/run.sh --real                         # 실물 모드, http://localhost:8080 → 실행 탭 '실물로 시작'
 ```
 확인: `ROS_DOMAIN_ID=37 CYCLONEDDS_URI=file://$PWD/config/dds/cyclonedds_robots.xml ros2 topic list` (bringup 뒤 `/odom` · `/scan`; 서빙 2는 38).
 로봇 IP가 바뀌면 `config/dds/cyclonedds_robots.xml`과 `config/robots.yaml`의 `ssh`를 같이 고칩니다.
