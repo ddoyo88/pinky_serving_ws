@@ -65,21 +65,19 @@
   </section>
   <section class="page" id="page-monitor" hidden>
     <div class="mon-strip" id="mon-strip"></div>
-    <div class="mon-grid">
-      <div class="card map-card">
-        <h3>카페 지도
-          <span class="map-tools" id="map-tools">
-            <label><input type="checkbox" data-layer="scan" checked> 라이다</label>
-            <label><input type="checkbox" data-layer="plan" checked> 경로</label>
-            <label><input type="checkbox" data-layer="trail" checked> 궤적</label>
-            <label><input type="checkbox" data-layer="gt" checked> 실제 위치(시뮬)</label>
-            <label><input type="checkbox" data-layer="exits" checked> U턴 동선</label>
-            <label><input type="checkbox" data-layer="poses"> 정지 위치 이름</label>
-          </span></h3>
-        <div class="map-wrap"><canvas id="map"></canvas><div class="map-coord" id="map-coord"></div></div>
-        <div class="map-legend muted small">채운 모양 = 위치 추정(AMCL, 없으면 시뮬 실제 위치 → odom) · 점선 = 시뮬 실제 위치 · 굵은 점선 = Nav2 경로 · 점 = 라이다 · 지도: <span id="map-src"></span></div>
-      </div>
-      <div class="mon-side" id="mon-side"></div>
+    <div class="mon-side" id="mon-side"></div>
+    <div class="card map-card">
+      <h3>카페 지도
+        <span class="map-tools" id="map-tools">
+          <label><input type="checkbox" data-layer="scan" checked> 라이다</label>
+          <label><input type="checkbox" data-layer="plan" checked> 경로</label>
+          <label><input type="checkbox" data-layer="trail" checked> 궤적</label>
+          <label><input type="checkbox" data-layer="gt" checked> 실제 위치(시뮬)</label>
+          <label><input type="checkbox" data-layer="exits" checked> U턴 동선</label>
+          <label><input type="checkbox" data-layer="poses"> 정지 위치 이름</label>
+        </span></h3>
+      <div class="map-wrap"><canvas id="map"></canvas><div class="map-coord" id="map-coord"></div></div>
+      <div class="map-legend muted small">채운 모양 = 위치 추정(AMCL, 없으면 시뮬 실제 위치 → odom) · 점선 = 시뮬 실제 위치 · 굵은 점선 = Nav2 경로 · 점 = 라이다 · 지도: <span id="map-src"></span></div>
     </div>
     <div class="card ohc-card" id="ohc-card">
       <h3>상부 카메라 <span class="muted small">1대로 카페 전체 — 이 PC에 USB로 연결 (config/overhead_cameras.yaml)</span>

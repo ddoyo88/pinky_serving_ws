@@ -212,8 +212,10 @@ async function loadMap() {
     if (MAP.error) { MAP = null; return; }
     $('map-src').textContent = MAP.source;
     const img = new Image();
-    img.src = '/api/map.png?v=' + encodeURIComponent(MAP.version || '');
-    await img.decode();
+    await new Promise((ok, bad) => {      // onload, not img.decode(): decode() can stay pending in a hidden tab
+      img.onload = ok; img.onerror = bad;
+      img.src = '/api/map.png?v=' + encodeURIComponent(MAP.version || '');
+    });
     // recolour for the dark theme: free -> panel, occupied -> light, unknown -> darker
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     const x = c.getContext('2d'); x.drawImage(img, 0, 0);
@@ -451,11 +453,14 @@ function updateMonitorStreams() {
     const mk = ($('ohc-markers') && $('ohc-markers').checked ? '&markers=1' : '')
       + ($('ohc-layout') && $('ohc-layout').checked ? '&layout=1' : '');
     const want = on ? `/api/overhead/stream?id=${encodeURIComponent(img.dataset.ohc)}&w=960${mk}` : '';
-    if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
+    if (img.dataset.src !== want) { img.dataset.src = want; if (want) img.src = want; else img.removeAttribute('src'); }
   });
+  // a robot camera stream only while that robot publishes images: every open MJPEG holds one of the
+  // browser's 6 connections to this host, and with two dashboard tabs idle streams starved the map
+  const live = (id) => { const r = S && S.robots.find((x) => x.id === id); const a = r && r.topics.camera.age; return a !== null && a !== undefined && a < 1.5; };
   document.querySelectorAll('[data-mcam]').forEach((img) => {
-    const want = on ? `/api/camera/stream?robot=${encodeURIComponent(img.dataset.mcam)}&w=360` : '';
-    if (img.dataset.src !== want) { img.dataset.src = want; img.src = want; }
+    const want = on && live(img.dataset.mcam) ? `/api/camera/stream?robot=${encodeURIComponent(img.dataset.mcam)}&w=360` : '';
+    if (img.dataset.src !== want) { img.dataset.src = want; if (want) img.src = want; else img.removeAttribute('src'); }
   });
 }
 let monSig = '';
@@ -488,12 +493,12 @@ function renderMonitor(s) {
   if (sig !== monSig) {
     monSig = sig;
     $('mon-side').innerHTML = s.robots.map((r) => `<div class="card mon-robot robot-card" style="--c:${r.color}" id="mon-${r.id}">
-      <h2><span class="dot" data-m="dot"></span>${esc(r.name)} <span class="tag">domain ${r.domain_id}</span></h2>
+      <div class="info"><h2><span class="dot" data-m="dot"></span>${esc(r.name)} <span class="tag">domain ${r.domain_id}</span></h2>
       <div class="nav" data-m="nav"></div>
       <div class="row cmds"><button class="primary" data-go="${r.id}|pickup" title="가까운 빈 픽업존 (팔 아래)">픽업존으로</button>
         <button class="ghost" data-navcancel="${r.id}">취소</button></div>
       <dl class="kv" data-m="kv"></dl>
-      <div class="task" data-m="task"></div>
+      <div class="task" data-m="task"></div></div>
       <div class="cam"><img data-mcam="${r.id}" alt=""><span data-m="nocam">영상 없음</span></div></div>`).join('');
     updateMonitorStreams();
   }
@@ -524,6 +529,7 @@ function renderMonitor(s) {
     q('task').innerHTML = (tt ? `<div class="traffic-note">${esc(tt)}</div>` : '')
       + esc(tour && tour.state === 'running' ? '서빙 투어: ' + (tour.last || '') : tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}` : '진행 중인 작업 없음');
     q('nocam').hidden = r.topics.camera.age !== null && r.topics.camera.age < 1.5;
+    if (!q('nocam').hidden !== !!card.querySelector('[data-mcam]').getAttribute('src')) updateMonitorStreams();   // camera came / went
   });
 }
 
