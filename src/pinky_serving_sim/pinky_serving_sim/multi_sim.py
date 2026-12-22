@@ -65,6 +65,11 @@ def yaw_from_quat(q):
 
 
 # --------------------------------------------------------------------------- model
+ACCESSORY_RGBA = {'cup_holder_link_visual': '0.95 0.75 0.55 1',       # cup holder v1 (PLA)
+                  'cup_holder_caster': '0.75 0.75 0.78 1',
+                  'bumper_link_visual': '0.1 0.45 0.9 1'}
+
+
 def build_scene(robots, model_dir, urdf_file, world, physics_file, simple_render):
     """One-robot MJCF from pinky_mujoco, then one prefixed copy of the robot per entry."""
     from pinky_mujoco.model import build_model
@@ -78,6 +83,10 @@ def build_scene(robots, model_dir, urdf_file, world, physics_file, simple_render
     wb.remove(base)
     for m in motors:
         act.remove(m)
+    for g in base.iter('geom'):          # MuJoCo drops URDF materials: colour the cafe accessories (tray.py)
+        for key, rgba in ACCESSORY_RGBA.items():
+            if g.get('name', '').startswith(key) and g.get('group') == '2':
+                g.set('rgba', rgba)
     fp = footprint(yaml.safe_load((PKG / 'config' / 'cafe_layout.yaml').read_text()))
     x0, x1 = min(p[0] for p in fp), max(p[0] for p in fp)
     hw = max(abs(p[1]) for p in fp)
