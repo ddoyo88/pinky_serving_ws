@@ -102,6 +102,7 @@ class Service:
         self.open = {}                  # robot -> the trip in progress
         self.last = {}                  # robot -> last service/state seen (by its 't')
         self.sent = {}                  # robot -> time of the last move request
+        self.pending = {}               # robot -> (table, by): drink on the tray, every stop of that table blocked
         self.lock = threading.Lock()
         self.file = os.path.join(getattr(fleet, 'data_dir', '.'), 'service_trips.jsonl')   # every finished trip
         self.history = self.load()
@@ -154,8 +155,49 @@ class Service:
         if zone and not self.free and table not in self.own_tables(zone):   # 규칙(2026-12-18): 자기 통로 테이블 음료만 (자유 주행은 아무 테이블)
             raise RuntimeError(f"{node.robot['name']}: {table}은(는) 건너편 통로 테이블입니다 — "
                                f"{zone.replace('pickup_', '픽업 ')}에는 {', '.join(self.own_tables(zone))} 음료만 올립니다")
+        if self.free:                              # 자리 고르기 (2026-12-23): 상대 로봇 자리와 겹치지 않는 자리
+            stop = self.pick_stop(rid, table)
+            if not stop:
+                self.pending[rid] = (table, by)
+                node.note(f'{table}: 지금 갈 수 있는 자리 없음 (상대 로봇) — 비면 출발', 'warn')
+                return table
+            node.tray_loaded(table, by, stop)
+            return table
         node.tray_loaded(table, by)
         return table
+
+    def stops_of(self, table):
+        """This table's serving stops, the usual one first (serve_T3, then serve_T3_v)."""
+        serves = (self.fleet.map['info'] if self.fleet.map else {}).get('serves', {})
+        return sorted((s for s, t in serves.items() if t == table), key=lambda s: (s != f'serve_{table}', s))
+
+    def busy_stops(self, rid):
+        """Stops the other robots are at, going to or still leaving (to_table / at_table / returning), and their own
+        pickup spots (a robot is there or comes back there)."""
+        out = set()
+        for r in self.fleet.order:
+            if r == rid:
+                continue
+            st = self.state_of(r)
+            if st.get('state') in ('to_table', 'at_table', 'returning') and st.get('table'):
+                out.add(st.get('stop') or f"serve_{st['table']}")
+            if st.get('zone'):
+                out.add(st['zone'])
+        return out
+
+    def pick_stop(self, rid, table):
+        """First stop of the table (가로 serve_T, then 세로 serve_T_v) clear of every busy stop (free.conflicts,
+        worked out by generate). None = wait."""
+        conflicts = (self.free or {}).get('conflicts') or []
+        bad = set((self.free or {}).get('bad') or [])
+        busy = self.busy_stops(rid)
+        for stop in self.stops_of(table):
+            if stop in bad:
+                continue
+            clash = {b for a, b in conflicts if a == stop} | {a for a, b in conflicts if b == stop} | {stop}
+            if not clash & busy:
+                return stop
+        return None
 
     def taken(self, rid, by='대시보드'):
         """음료 가져감 (simulator stand-in for the tray sensor)."""
@@ -257,6 +299,14 @@ class Service:
                 trip.update(end=time.time(), result='failed', note='서빙 운영 정지')
                 self.save(trip)
             robots[rid] = st
+        for rid, (table, by) in list(self.pending.items()):
+            if robots.get(rid, {}).get('state') != 'idle':
+                self.pending.pop(rid)
+                continue
+            stop = self.pick_stop(rid, table)
+            if stop:
+                self.pending.pop(rid)
+                self.fleet.get(rid).tray_loaded(table, by, stop)
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
         if len(crossing) > 1 and time.time() - self.sent.get('deadlock', 0) > 30:
             self.sent['deadlock'] = time.time()        # loaded behind the dashboard's back (the real arm)

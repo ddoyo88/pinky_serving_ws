@@ -2,8 +2,8 @@
 amcl:
   ros__parameters:
     # cafe (1800 x 1200, 1 cm map, 2-5 cm clearances): tight laser model, small update steps, 180 beams
-    alpha1: 0.1
-    alpha2: 0.1
+    alpha1: 0.3   # 2026-12-23: 0.1 → 0.3 · alpha2 0.2: 바퀴가 미끄러져 오도메트리가 15° 더 돌아도 라이다로 바로잡게
+    alpha2: 0.2
     alpha3: 0.1
     alpha4: 0.1
     alpha5: 0.1
@@ -40,7 +40,7 @@ amcl:
     z_short: 0.05
     scan_topic: scan
     set_initial_pose: true
-    initial_pose: {x: 0.175, y: 0.310, z: 0.0, yaw: -0.785}  # cafe: pickup_1 pose = default spawn (generate.py)
+    initial_pose: {x: 0.188, y: 0.380, z: 0.0, yaw: 0.000}  # cafe: pickup_1 pose = default spawn (generate.py)
 
 bt_navigator:
   ros__parameters:
@@ -166,11 +166,11 @@ controller_server:
       desired_linear_vel: 0.05
       allow_reversing: true
       max_angular_accel: 1.2
-      lookahead_dist: 0.2
+      lookahead_dist: 0.12                     # 2026-12-23: 가로 드랍 S자 레인에서 덜 깎아 먹게 (0.2 → 0.12)
       use_velocity_scaled_lookahead_dist: false
-      min_lookahead_dist: 0.15
-      max_lookahead_dist: 0.25
-      curvature_lookahead_dist: 0.2
+      min_lookahead_dist: 0.08
+      max_lookahead_dist: 0.15
+      curvature_lookahead_dist: 0.12
       use_fixed_curvature_lookahead: true
       use_rotate_to_heading: false
       rotate_to_heading_min_angle: 0.35

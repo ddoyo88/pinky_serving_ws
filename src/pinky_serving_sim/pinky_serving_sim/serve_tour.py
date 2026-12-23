@@ -465,7 +465,8 @@ def service_free(a, data, nav, run, where, publish_route, hold):
     for topic in inbox:
         nav.create_subscription(String, topic, lambda m, t=topic: inbox.__setitem__(t, m.data), qos)
     state_pub = nav.create_publisher(String, 'service/state', qos)
-    tables = sorted(data.get('serves', {}).values())
+    serves = data.get('serves') or {}
+    tables = sorted(set(serves.values()))
 
     def say(state, **kw):
         kw.update(state=state, t=time.time())
@@ -577,12 +578,51 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                 settle(1.5)
         return 'failed'
 
+    lanes = F.get('lanes') or {}
+
+    def lane_go(pts, label, final_yaw=None):
+        """follow a fixed lane (side-dock tables, 2026-12-23): no turning in the narrow aisle. The Reverse controller
+        drives forwards or backwards along it (whichever way the lane runs behind / ahead of the robot). Each retry
+        starts from the lane point nearest the robot."""
+        end = pts[-1]
+        for attempt in range(5):
+            wait_hold()
+            me = where()
+            if not me:
+                return 'failed'
+            if math.hypot(me[0] - end[0], me[1] - end[1]) < 0.02:
+                break
+            k = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - me[0], pts[i][1] - me[1]))
+            rest = [tuple(q) for q in pts[k:]]
+            if len(rest) < 2:
+                rest = [(me[0], me[1], end[2]), tuple(end)]
+            r = run(lambda: nav.followPath(path_msg(nav, rest), controller_id='Reverse',
+                                          goal_checker_id='line_goal_checker'), Clock0())
+            me = where()
+            if r == 'ok' and me and math.hypot(me[0] - end[0], me[1] - end[1]) < 0.03:
+                break
+            print(f'  {label}: {r} at {tuple(round(v, 3) for v in (me or ()))} (try {attempt + 1})', flush=True)
+            if r != 'held':
+                settle(1.0)
+        else:
+            return 'failed'
+        return align(final_yaw, label) if final_yaw is not None else 'ok'
+
     def move(frm, to, label):
-        """from spot frm (pose name, or None = wherever the robot is) to spot to: out, across, in"""
-        if frm and dist(poses[frm]) < 0.06 and straight(poses['front_' + frm], label + ' (out)') != 'ok':
+        """from spot frm (pose name, or None = wherever the robot is) to spot to: out, across, in.
+        Side-dock tables (lanes): out = back along the lane to turn_<frm>, across to turn_<to>, in = along the lane."""
+        if frm and dist(poses[frm]) < 0.06:
+            if frm in lanes:
+                if lane_go(list(reversed(lanes[frm])), label + ' (out, lane)') != 'ok':
+                    return 'failed'
+            elif straight(poses['front_' + frm], label + ' (out)') != 'ok':
+                return 'failed'
+        if across(poses[('turn_' if to in lanes else 'front_') + to], label) != 'ok':
             return 'failed'
-        if across(poses['front_' + to], label) != 'ok':
-            return 'failed'
+        if to in lanes:                               # square up at the turn spot first: the lane starts along the stop heading
+            if align(poses[to]['yaw'], label + ' (square up)') != 'ok':
+                return 'failed'
+            return lane_go(lanes[to], label + ' (in, lane)', poses[to]['yaw'])
         return straight(poses[to], label + ' (in, backwards)')
 
     for _ in range(300):                                  # TF (AMCL map -> odom) may come a while after start
@@ -607,17 +647,17 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             spin(0.1)
             msg = new('tray/loaded')
         table = str(msg.get('table', ''))
-        stop = f'serve_{table}'
-        if stop not in poses:
-            say('idle', zone=home, tables=tables, note=f'unknown table {table!r}')
+        stop = str(msg.get('stop') or f'serve_{table}')    # the dashboard may pick another stop at the table (serve_T3_v)
+        if stop not in poses or serves.get(stop, table) != table:
+            say('idle', zone=home, tables=tables, note=f'unknown table/stop {table!r} {stop!r}')
             continue
-        say('to_table', table=table, zone=home)
+        say('to_table', table=table, stop=stop, zone=home)
         if move(home, stop, 'to ' + table) != 'ok':
-            say('failed', table=table, note='could not reach the table')
+            say('failed', table=table, stop=stop, note='could not reach the table')
             continue
         arrived = time.time()
         deadline = arrived + a.pickup_wait
-        say('at_table', table=table, until=deadline)
+        say('at_table', table=table, stop=stop, until=deadline)
         new('tray/taken')
         taken = False
         while time.time() < deadline:
@@ -625,7 +665,7 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             if new('tray/taken') is not None:
                 taken = True
                 break
-        say('returning', table=table, taken=taken, arrived=arrived, left=time.time(), zone=home, claim=home)
+        say('returning', table=table, stop=stop, taken=taken, arrived=arrived, left=time.time(), zone=home, claim=home)
         if move(stop, home, 'home') != 'ok':
             say('failed', table=table, note='could not get back into the pickup spot')
             while rclpy.ok() and dist(poses[home]) > 0.05:

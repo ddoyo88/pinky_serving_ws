@@ -175,6 +175,9 @@ def draw_preview(lay, path):
         pts = [(x + c * px - s * py, y + s * px + c * py) for px, py in fp]
         ax.add_patch(Polygon(pts, closed=True, fc='none', ec='#d0307a', lw=1.2))
         ax.annotate('', (x + 0.09 * c, y + 0.09 * s), (x, y), arrowprops=dict(arrowstyle='->', color='#d0307a'))
+    for stop, lane in (lay.free.get('lanes') or {}).items():   # side-dock lanes: turn spot -> S-curve -> stop
+        ax.plot([q[0] for q in lane], [q[1] for q in lane], '--', color='#d0307a', lw=1.0)
+        ax.plot(lane[0][0], lane[0][1], 'o', color='#d0307a', ms=4)
     if lay.routes:   # the loop: one aisle east, down/up the east passage, the other aisle west
         P = lay.poses
         lo, hi = P['loop_east_lo'], P['loop_east_hi']
@@ -219,10 +222,34 @@ def draw_preview(lay, path):
     ax.set_aspect('equal')
     ax.set_xlabel('x (m)')
     ax.set_ylabel('y (m)')
-    ax.set_title('Pinky serving cafe (map frame, pink = robot + tray footprint at named poses)')
+    ax.set_title('Pinky serving cafe (map frame; pink fill = tray drop spot, outline = robot at named poses)')
     ax.grid(alpha=0.25)
     fig.tight_layout()
     fig.savefig(path, dpi=110)
+
+
+def clear(lay):
+    """Static clearance of the free-driving stops -> lay.free conflicts (pairs) and bad (stops that touch furniture)."""
+    from pinky_serving_sim import clearance
+    furn = [[b.center[0] - b.size[0] / 2, b.center[1] - b.size[1] / 2, b.center[0] + b.size[0] / 2, b.center[1] + b.size[1] / 2]
+            for b in lay.boxes if b.collide and b.name.endswith(('_table', '_seat', '_back'))]
+    field = [v / 1000 for v in lay.raw['field']['size'][:2]]
+    margin = lay.raw['loop'].get('clearance_margin', 10) / 1000
+    static, conflicts, pairs = clearance.check(lay.poses, lay.free.get('lanes') or {}, furn, field, footprint(lay.raw), margin)
+    steep_max = math.radians(lay.raw['loop'].get('lane_steep_max', 35))   # S-curve steeper than this: RPP cannot follow it
+    bad = sorted(k for k, s in static.items() if min(v for n, v in s.items() if n != 'steep') < 0 or s.get('steep', 0) > steep_max)
+    extra = [sorted(p) for p in lay.free.get('conflicts') or []]
+    lay.free['conflicts'] = sorted({tuple(p) for p in conflicts + extra})
+    lay.free['conflicts'] = [list(p) for p in lay.free['conflicts']]
+    lay.free['bad'] = bad
+    print('stops (mm, turn / parked / lane vs furniture and walls; < 0 = not used):')
+    for k, s in static.items():
+        print(f'  {k:12s} ' + ' '.join(f'{n} {math.degrees(v):3.0f}°' if n == 'steep' else f'{n} {v * 1000:4.0f}' for n, v in s.items())
+              + ('   ✗ not used' if k in bad else ''))
+    print(f'conflicts ({len(lay.free["conflicts"])} pairs, A parked vs B turning / coming in < {margin * 1000:.0f} mm):')
+    for a, b in lay.free['conflicts']:
+        d = [pairs.get(f'{a} {b}'), pairs.get(f'{b} {a}')]
+        print(f'  {a:12s} {b:12s} ' + ' · '.join(f'{x[0] * 1000:4.0f}/{x[1] * 1000:4.0f}' if x else '   -     ' for x in d))
 
 
 def main():
@@ -236,6 +263,8 @@ def main():
     (PKG_DIR / 'maps').mkdir(exist_ok=True)
     write_world(lay, PKG_DIR / 'worlds' / 'cafe.world')
     write_map(lay, PKG_DIR / 'maps' / 'cafe.yaml')
+    if lay.free:                                       # 같이 못 쓰는 자리 (자동, 2026-12-23)
+        clear(lay)
     write_poses(lay, PKG_DIR / 'config' / 'poses.yaml')
     n = update_nav2_footprint(lay, PKG_DIR / 'params' / 'cafe_nav2_params.yaml')
     print(f'nav2 footprint ({n} costmaps): {footprint(lay.raw)} · turn Ø{turn_diameter(lay.raw) * 1000:.0f} mm')

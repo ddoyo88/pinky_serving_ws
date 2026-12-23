@@ -293,7 +293,83 @@ def free_layout(out, c):
     tx, ty = (mm(v) for v in c['furniture']['table']['size'][:2])
     g, back = mm(L.get('serve_gap', 20)), mm(L.get('back_in', 150))
     rear = -tb['x'] + tb['length'] / 2                # base -> cup holder rear edge
-    heading = {'down': -math.pi / 2, 'up': math.pi / 2, 'west': math.pi, 'east': 0.0}
+    heading = {'down': -math.pi / 2, 'up': math.pi / 2, 'west': math.pi, 'east': 0.0, 'north': math.pi / 2, 'south': -math.pi / 2}
+    lanes = {}
+    fp = footprint(c)
+    f0, r0, w0 = max(p[0] for p in fp), min(p[0] for p in fp), 2 * max(abs(p[1]) for p in fp)
+
+    def robot_mark(name, bx, by, yaw):
+        # floor mark where the drink is put down: the cup holder (tray) only, turned with the robot
+        # (2026-12-23 사용자: 분홍 = 트레이 놓이는 자리만, 가로 · 세로는 로봇 방향 그대로)
+        k = tb['x']
+        out.boxes.append(Box(f'{name}_serve_mark', (bx + k * math.cos(yaw), by + k * math.sin(yaw), 0.001),
+                             (tb['length'], tb['width'], 0.002), PINK, collide=False, alpha=0.8, yaw=yaw))
+
+    body_hw = mm(r['body']['width']) / 2
+    normal = {'down': (0, -1), 'up': (0, 1), 'west': (-1, 0), 'east': (1, 0)}
+
+    def side_dock(mark, stop, t, side, cx, cy, table=None):
+        """Robot along a table face (dock: side): its body side serve_gap from the face, cup holder centred on the
+        table, heading `face` (along the face). The aisle by the face is too narrow to turn in (turn circle Ø320):
+        the robot turns to that heading at turn_<stop> in the open middle (lane_shift off the aisle line, lane_len
+        along it, or `turn` [x, y] mm), follows an S-curve into the aisle and goes straight on to the stop (lanes);
+        it leaves by the same lane backwards. enter: forward (from behind) / back (backs in from ahead)."""
+        yaw = heading[t.get('face', 'east')]
+        ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)
+        nx, ny = normal[side]
+        half = ty / 2 if side in ('down', 'up') else tx / 2
+        d = half + g + body_hw
+        bx, by = cx + nx * d - ux * tb['x'], cy + ny * d - uy * tb['x']
+        back_s = mm(t.get('side_in', L.get('side_in', 150)))
+        into = -1 if t.get('enter', 'forward') == 'forward' else 1
+        fx, fy = bx + into * ux * back_s, by + into * uy * back_s
+        out.poses[stop] = (round(bx, 4), round(by, 4), round(yaw, 4))
+        out.poses[f'front_{stop}'] = (round(fx, 4), round(fy, 4), round(yaw, 4))
+        ll, sh = mm(L.get('lane_len', 300)), mm(L.get('lane_shift', 130))
+        tx_, ty_ = fx + into * ux * ll + nx * sh, fy + into * uy * ll + ny * sh
+        if 'turn' in t:
+            tx_, ty_ = (mm(v) for v in t['turn'])
+        out.poses[f'turn_{stop}'] = (round(tx_, 4), round(ty_, 4), round(yaw, 4))
+        along = (fx - tx_) * ux + (fy - ty_) * uy     # S-curve: straight along the heading, smooth step across it
+        n = max(2, int(abs(along) / 0.01))
+        lane = []
+        for i in range(n + 1):
+            k = i / n
+            sm = 3 * k * k - 2 * k ** 3
+            lane.append([tx_ + ux * along * k + (fx - tx_ - ux * along) * sm,
+                         ty_ + uy * along * k + (fy - ty_ - uy * along) * sm, yaw])
+        m = max(2, int(back_s / 0.01))
+        lane += [[fx + (bx - fx) * i / m, fy + (by - fy) * i / m, yaw] for i in range(1, m + 1)]
+        # heading along the S-curve = the path tangent (a differential drive turns with the path; backwards: + pi)
+        for i in range(len(lane)):
+            a_, b_ = lane[max(i - 1, 0)], lane[min(i + 1, len(lane) - 1)]
+            mv = math.atan2(b_[1] - a_[1], b_[0] - a_[0]) + (math.pi if into == 1 else 0.0)
+            lane[i][2] = math.atan2(math.sin(mv), math.cos(mv))
+        lane[-1][2] = yaw
+        lanes[stop] = [[round(v, 4) for v in q] for q in lane]
+        out.serves[stop] = table or mark
+        robot_mark(mark, bx, by, yaw)
+
+    def back_in(mark, stop, t, cx, cy, table):
+        """Robot square to a table face (serve: down / up / west / east), backed straight in from front_<stop>."""
+        side = t.get('serve', 'down')
+        yaw = heading[side]
+        ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)      # robot faces away from the table
+        half = ty / 2 if side in ('down', 'up') else tx / 2
+        d = half + g + rear                           # table centre -> base along the heading
+        bx, by = cx + ux * d, cy + uy * d
+        bk = mm(t['back_in']) if 'back_in' in t else back
+        out.poses[stop] = (round(bx, 4), round(by, 4), round(yaw, 4))
+        out.poses[f'front_{stop}'] = (round(bx + ux * bk, 4), round(by + uy * bk, 4), round(yaw, 4))
+        out.serves[stop] = table
+        robot_mark(mark, bx, by, yaw)
+
+    def place(mark, stop, t, cx, cy, table):
+        if t.get('dock') == 'side':                   # 옆면을 따라 섬 (S자 길로 들어감)
+            side_dock(mark, stop, t, t.get('serve', 'down'), cx, cy, table)
+        else:                                         # 면에 수직으로 후진
+            back_in(mark, stop, t, cx, cy, table)
+
     for name, t in c['tables'].items():
         cx, cy = out.tables[name]
         side = t.get('serve', 'down')
@@ -309,32 +385,9 @@ def free_layout(out, c):
             if not any(bb.name == mark for bb in out.boxes):
                 out.boxes.append(Box(mark, (mx, my, 0.001), (tb['length'], tb['width'], 0.002), PINK, collide=False, alpha=0.8))
             continue
-        if t.get('dock') == 'side':                   # 가로로 대기 (2026-12-23): 테이블 옆면을 따라 동/서를 보고 섬
-            yaw = heading[t.get('face', 'east')]
-            ux = round(math.cos(yaw), 9)
-            sy = {'down': -1, 'up': 1}[side]
-            body_hw = mm(r['body']['width']) / 2
-            by = cy + sy * (ty / 2 + g + body_hw)     # body side edge serve_gap from the table face
-            bx = cx - ux * tb['x']                    # cup holder (behind the body) centred on the table
-            back_s = mm(L.get('side_in', 150))
-            out.poses[f'serve_{name}'] = (round(bx, 4), round(by, 4), round(yaw, 4))
-            into = -1 if t.get('enter', 'forward') == 'forward' else 1     # forward: from behind; back: backs in from ahead
-            out.poses[f'front_serve_{name}'] = (round(bx + into * ux * back_s, 4), round(by, 4), round(yaw, 4))
-            out.serves[f'serve_{name}'] = name
-            out.boxes.append(Box(f'{name}_serve_mark', (cx, by, 0.001), (tb['length'], tb['width'], 0.002), PINK,
-                                 collide=False, alpha=0.8))
-            continue
-        yaw = heading[side]
-        ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)      # robot faces away from the table
-        half = ty / 2 if side in ('down', 'up') else tx / 2
-        d = half + g + rear                           # table centre -> base along the heading
-        bx, by = cx + ux * d, cy + uy * d
-        out.poses[f'serve_{name}'] = (round(bx, 4), round(by, 4), round(yaw, 4))
-        out.poses[f'front_serve_{name}'] = (round(bx + ux * back, 4), round(by + uy * back, 4), round(yaw, 4))
-        out.serves[f'serve_{name}'] = name
-        mx, my = cx + ux * (half + g + tb['length'] / 2), cy + uy * (half + g + tb['length'] / 2)   # cup holder centre
-        size = (tb['width'], tb['length']) if side in ('down', 'up') else (tb['length'], tb['width'])
-        out.boxes.append(Box(f'{name}_serve_mark', (mx, my, 0.001), (*size, 0.002), PINK, collide=False, alpha=0.8))
+        if t.get('alt'):                              # 자리 두 개 (2026-12-23): 가로(동서) · 세로(남북), 대시보드가 상황 따라 고름
+            place(f'{name}_v', f'serve_{name}_v', t['alt'], cx, cy, name)
+        place(name, f'serve_{name}', t, cx, cy, name)
     pb = mm(L.get('pickup_back_in', L.get('back_in', 150)))
     for name, z in c['zones'].items():
         if name.startswith('pickup'):
@@ -347,7 +400,8 @@ def free_layout(out, c):
             px, py = cx + lx * math.cos(a), cy + lx * math.sin(a)
             out.poses[name] = (round(px, 4), round(py, 4), round(a, 4))
             out.poses[f'front_{name}'] = (round(px + pb * math.cos(a), 4), round(py + pb * math.sin(a), 4), round(a, 4))
-    out.free = {'pickups': sorted(n for n in c['zones'] if n.startswith('pickup')), 'back_in': back, 'pickup_back_in': pb}
+    out.free = {'pickups': sorted(n for n in c['zones'] if n.startswith('pickup')), 'back_in': back, 'pickup_back_in': pb,
+                'lanes': lanes, 'conflicts': [list(p) for p in c['loop'].get('conflicts', [])]}
 
 
 def _pts():

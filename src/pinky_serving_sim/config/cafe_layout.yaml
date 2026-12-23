@@ -1,6 +1,6 @@
 # 핑키 서빙 카페 배치 (단위 mm, 바닥 안쪽 왼쪽 아래 모서리 = 원점, x 오른쪽 · y 위쪽)
 # 실제 카페 1370×960: 테이블 150×150×150 정육면체 6개 + 의자 70×70 (등받이 150) 12개
-# (위 T1, 아래 T5, 한가운데 T3, 오른쪽 벽 T2 · T4 · T6, 가로로 대기 — 레이아웃 j 2026-12-23).
+# (위 T1 · T2, 아래 T5 · T6, 오른쪽 벽 T3 · T4, 가로로 대기 — 레이아웃 k 2026-12-23).
 # 로봇은 실물 치수(pinky_cafe_description: 본체 + 앞 범퍼 + 뒤 컵 홀더 v1).
 # 이 파일이 원본입니다. 고친 뒤 다시 만들기:
 #   python3 -m pinky_serving_sim.generate      (워크스페이스 루트에서, 또는 ros2 run pinky_serving_sim generate)
@@ -20,17 +20,23 @@ furniture:
   chair: {size: [70, 70, 150], gap: 0, seat_height: 75, seat_thickness: 10, leg: 8, back: 8}
 
 # 자유 주행 (2026-12-22 사용자 지정): 정해진 고리 · 양보존 없음. Nav2가 길을 찾고 두 로봇이 서로를 장애물로 보고 피해 감.
-# 테이블 6개 (2026-12-23 레이아웃 j, 검토 중 — 사용자 그림: 가운데를 넓게 비움): 위 T1, 아래 T5, 방 한가운데 T3 (685, 480: T4처럼 의자 위아래 · 서쪽에서 후진으로 댐),
-#   오른쪽 벽에 T2 (위 구석) · T4 (가운데) · T6 (아래 구석, 2026-12-23 T5 ↔ T6 번호 바꿈). T2 · T6은 벽 쪽에 의자 하나 들어가게 x 1215. 이전 f: git a1adb7a.
+# 테이블 6개 (2026-12-23 레이아웃 k, 검토 중 — 사용자: T2 · T6 왼쪽, T3 · T4 오른쪽 벽 위아래): 위 T1 · T2, 아래 T5 · T6,
+#   오른쪽 벽 T3 (위) · T4 (아래). 가운데는 통째로 비움 (j는 T3가 가운데라 좌우를 잇는 길이 185 mm 틈 둘뿐이었음).
+#   이전 j: git a03242f.
 # 서빙 (dock: side): 로봇이 테이블 옆에 가로로(face 동/서) 서서 몸체 옆면이 테이블 면에서 serve_gap, 컵 홀더 가운데 =
-#   테이블 가운데. side_in 만큼 뒤에서 곧게 들어감 (enter: back = 앞쪽에서 곧게 후진, 벽 구석 T2 · T6). T4 (serve: west): 서쪽을 보고 곧게 후진해 테이블 서쪽 면에 댐.
+#   테이블 가운데. 가운데 넓은 곳의 turn 자리에서 방향을 잡고 S자 레인으로 들어감 (enter: back = 곧게 후진으로).
+#   T3 · T4 (serve: west): 서쪽을 보고 곧게 후진해 테이블 서쪽 면에 댐 (가로).
+# 모든 테이블 자리 두 개 (2026-12-23 사용자): serve_T = 가로(로봇 동서), alt → serve_T_v = 세로(로봇 남북).
+#   T1 · T2 · T5 · T6 세로 = 통로 쪽 면에 수직으로 곧게 후진. T3 · T4 세로 = 서쪽 면을 따라 북(T3) / 남(T4)을 보고 섬.
+#   대시보드가 음료 올림 때 상대 로봇 자리 · 픽업 자리와 겹치지 않는 자리를 고름 (loop.clearance_margin, 자동 계산).
+#   2026-12-23: 픽업존 다시 가로로 나란히(f 자리), T1 · T5 x 690, T2 x 1020, T3 · T4 위아래로 10 mm씩 벌림.
 tables:
-  T1: {center: [710, 885], serve: down, dock: side, face: west, chairs: x}
-  T2: {center: [1215, 885], serve: down, dock: side, face: west, enter: back, chairs: x}
-  T3: {center: [685, 480], serve: west, chairs: y}
-  T4: {center: [1295, 480], serve: west, chairs: y}
-  T5: {center: [710, 75], serve: up, dock: side, face: west, chairs: x}
-  T6: {center: [1215, 75], serve: up, dock: side, face: west, enter: back, chairs: x}
+  T1: {center: [690, 885], serve: down, dock: side, face: west, enter: forward, turn: [985, 640], side_in: 150, chairs: x, alt: {serve: down}}
+  T2: {center: [1020, 885], serve: down, dock: side, face: west, enter: back, turn: [580, 640], side_in: 70, chairs: x, alt: {serve: down}}
+  T3: {center: [1295, 640], serve: west, chairs: y, alt: {serve: west, dock: side, face: north, turn: [1050, 330], side_in: 150}}
+  T4: {center: [1295, 320], serve: west, chairs: y, alt: {serve: west, dock: side, face: south, turn: [1050, 630], side_in: 150}}
+  T5: {center: [690, 75], serve: up, dock: side, face: west, enter: forward, turn: [985, 320], side_in: 150, chairs: x, alt: {serve: up}}
+  T6: {center: [1035, 75], serve: up, dock: side, face: west, enter: back, turn: [595, 320], side_in: 70, chairs: x, alt: {serve: up}}
 
 loop:
   mode: free
@@ -38,15 +44,20 @@ loop:
   serve_gap: 20              # 서빙 정지: 컵 홀더 뒤 끝 ~ 테이블 면 (후진으로 붙임)
   back_in: 100               # 테이블 앞: 이만큼 떨어진 곳에서 돌아 선 뒤 곧게 후진 (위아래 로봇 사이에서 돌도록 짧게)
   pickup_back_in: 200        # 픽업존 앞: 이만큼 (돌 때 옆 픽업존 로봇 모서리와 ~2 cm)
+  lane_len: 300             # 가로로 대기: 가운데 넓은 곳에서 돈 자리(turn_serve) ~ 곧게 들어가기 시작까지 S자 곡선 길이
+  lane_shift: 130           #   그 자리를 통로 줄에서 가운데 쪽으로 이만큼 (테이블에서 160 mm 넘게 떨어져 돌 수 있게)
   side_in: 150              # 가로로 대기(dock: side): 이만큼 뒤(진행 방향 반대)에서 곧게 들어감
   between_back_in: 250       # 두 테이블 사이(serve: between) 앞: 이만큼 (돌 때 의자와 ~3 cm)
+  # 같이 못 쓰는 자리 (2026-12-23): generate가 정적 검사(clearance.py)로 자동 계산 → poses.yaml free.conflicts.
+  # 서 있는 로봇이 다른 로봇의 돌 자리 · 들어가는 길에서 clearance_margin 안이면 그 쌍은 같이 못 씀. 손으로 더할 쌍은 conflicts: [[a, b]]
+  clearance_margin: 10
 
 # 바닥 표시 (마스킹테이프, 충돌·라이다 없음). rect = [x_min, y_min, x_max, y_max]
 zones:
   # 픽업존 대각선 (2026-12-23 사용자): rect = 기울이기 전 상자, yaw = 가운데 기준 회전(도). 로봇은 구역 +x 방향을 봄,
   # 컵 홀더는 팔(왼쪽 벽 가운데) 쪽. 픽업 2 → 북동(위 통로로 나감), 픽업 1 → 남동(아래 통로로 나감)
-  pickup_1: {rect: [15, 270, 275, 410], yaw: -45, color: [0.20, 0.55, 0.95]}    # 픽업 1 = 서빙 1 (파랑, 아래)
-  pickup_2: {rect: [15, 550, 275, 690], yaw: 45, color: [0.95, 0.80, 0.20]}     # 픽업 2 = 서빙 2 (노랑, 위)
+  pickup_1: {rect: [15, 310, 275, 450], color: [0.20, 0.55, 0.95]}    # 픽업 1 = 서빙 1 (파랑, 아래)
+  pickup_2: {rect: [15, 510, 275, 650], color: [0.95, 0.80, 0.20]}     # 픽업 2 = 서빙 2 (노랑, 위)
 
 # 핑키 + 컵 홀더 (base_footprint 기준, x 앞 · y 왼쪽, mm) — ~/Desktop/pinky_cafe_description 실측 모델
 # 몸체: base_link x −74.5 ~ 38.7, 바퀴 바깥 |y| 55 → front 42(범퍼 여유) · rear −76 · 폭 110.

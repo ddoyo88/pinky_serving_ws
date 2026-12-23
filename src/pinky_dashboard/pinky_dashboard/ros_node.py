@@ -416,10 +416,14 @@ class RobotNode(Node):
         except ValueError:
             self.service = {}
 
-    def tray_loaded(self, table, by='대시보드'):
-        """Simulator stand-in for the arm: a drink for `table` is on the tray (serve_tour --service leaves)."""
-        self.loaded_pub.publish(String(data=json.dumps({'table': table, 'by': by, 't': time.time()})))
-        self.note(f'음료 올림: {table} ({by})')
+    def tray_loaded(self, table, by='대시보드', stop=None):
+        """Simulator stand-in for the arm: a drink for `table` is on the tray (serve_tour --service leaves).
+        stop: which serving stop at that table (free driving, e.g. serve_T3_v), chosen by the dashboard."""
+        msg = {'table': table, 'by': by, 't': time.time()}
+        if stop:
+            msg['stop'] = stop
+        self.loaded_pub.publish(String(data=json.dumps(msg)))
+        self.note(f'음료 올림: {table}' + (f' · {stop}' if stop and stop != f'serve_{table}' else '') + f' ({by})')
 
     def tray_taken(self, by='대시보드'):
         """Simulator stand-in for the tray sensor: the guest took the drink."""
