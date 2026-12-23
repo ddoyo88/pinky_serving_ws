@@ -172,31 +172,40 @@ class Service:
         return sorted((s for s, t in serves.items() if t == table), key=lambda s: (s != f'serve_{table}', s))
 
     def busy_stops(self, rid):
-        """Stops the other robots are at, going to or still leaving (to_table / at_table / returning), and their own
-        pickup spots (a robot is there or comes back there)."""
-        out = set()
+        """(stops the other robots are at, going to or still leaving, their pickup spots, pickup spots they will
+        come back to while this robot is out)"""
+        busy, homes, back = set(), set(), set()
         for r in self.fleet.order:
             if r == rid:
                 continue
             st = self.state_of(r)
             if st.get('state') in ('to_table', 'at_table', 'returning') and st.get('table'):
-                out.add(st.get('stop') or f"serve_{st['table']}")
+                busy.add(st.get('stop') or f"serve_{st['table']}")
             if st.get('zone'):
-                out.add(st['zone'])
-        return out
+                homes.add(st['zone'])
+                if st.get('state') != 'idle':
+                    back.add(st['zone'])
+        return busy, homes, back
 
     def pick_stop(self, rid, table):
-        """First stop of the table (가로 serve_T, then 세로 serve_T_v) clear of every busy stop (free.conflicts,
-        worked out by generate). None = wait."""
-        conflicts = (self.free or {}).get('conflicts') or []
-        bad = set((self.free or {}).get('bad') or [])
-        busy = self.busy_stops(rid)
+        """First stop of the table (가로 serve_T, then 세로 serve_T_v) the other robot does not get in the way of
+        (free.blocks / conflicts, worked out by generate). None = wait.
+        - a stop the other robot is at / going to / leaving: no pair either way (both have to get in and out)
+        - the other robot's pickup spot: it must not block this stop; and if that robot is out, this stop must not
+          block its way back in"""
+        F = self.free or {}
+        blocks = {tuple(p) for p in F.get('blocks') or []}
+        conflicts = {tuple(sorted(p)) for p in F.get('conflicts') or []}
+        bad = set(F.get('bad') or [])
+        busy, homes, back = self.busy_stops(rid)
         for stop in self.stops_of(table):
-            if stop in bad:
+            if stop in bad or stop in busy:
                 continue
-            clash = {b for a, b in conflicts if a == stop} | {a for a, b in conflicts if b == stop} | {stop}
-            if not clash & busy:
-                return stop
+            if any(tuple(sorted((stop, o))) in conflicts for o in busy):
+                continue
+            if any((h, stop) in blocks for h in homes) or any((stop, h) in blocks for h in back):
+                continue
+            return stop
         return None
 
     def taken(self, rid, by='대시보드'):

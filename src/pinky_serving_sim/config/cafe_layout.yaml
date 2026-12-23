@@ -42,6 +42,7 @@ loop:
   mode: free
   costmap_padding: 20        # Nav2 footprint_padding (params/cafe_nav2_params.yaml)
   serve_gap: 20              # 서빙 정지: 컵 홀더 뒤 끝 ~ 테이블 면 (후진으로 붙임)
+  side_gap: 40               # 가로 자리(dock: side): 로봇 옆면 ~ 테이블 면 (2026-12-23 사용자: 20 → 40, 20은 S자 길 끝에서 테이블에 닿음)
   back_in: 100               # 테이블 앞: 이만큼 떨어진 곳에서 돌아 선 뒤 곧게 후진 (위아래 로봇 사이에서 돌도록 짧게)
   pickup_back_in: 200        # 픽업존 앞: 이만큼 (돌 때 옆 픽업존 로봇 모서리와 ~2 cm)
   lane_len: 300             # 가로로 대기: 가운데 넓은 곳에서 돈 자리(turn_serve) ~ 곧게 들어가기 시작까지 S자 곡선 길이

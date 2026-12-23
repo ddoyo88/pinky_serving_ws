@@ -242,6 +242,7 @@ def clear(lay):
     lay.free['conflicts'] = sorted({tuple(p) for p in conflicts + extra})
     lay.free['conflicts'] = [list(p) for p in lay.free['conflicts']]
     lay.free['bad'] = bad
+    lay.free['blocks'] = [k.split() for k in sorted(pairs)]   # [a, b]: a robot parked at a blocks one turning / coming into b
     print('stops (mm, turn / parked / lane vs furniture and walls; < 0 = not used):')
     for k, s in static.items():
         print(f'  {k:12s} ' + ' '.join(f'{n} {math.degrees(v):3.0f}°' if n == 'steep' else f'{n} {v * 1000:4.0f}' for n, v in s.items())

@@ -258,22 +258,22 @@
     <model name="T1_v_serve_mark"><static>true</static><pose>0.6900 0.7515 0.0010 0 0 -1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T1_serve_mark"><static>true</static><pose>0.6900 0.7350 0.0010 0 0 3.1416</pose>
+    <model name="T1_serve_mark"><static>true</static><pose>0.6900 0.7150 0.0010 0 0 3.1416</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="T2_v_serve_mark"><static>true</static><pose>1.0200 0.7515 0.0010 0 0 -1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T2_serve_mark"><static>true</static><pose>1.0200 0.7350 0.0010 0 0 3.1416</pose>
+    <model name="T2_serve_mark"><static>true</static><pose>1.0200 0.7150 0.0010 0 0 3.1416</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T3_v_serve_mark"><static>true</static><pose>1.1450 0.6400 0.0010 0 0 1.5708</pose>
+    <model name="T3_v_serve_mark"><static>true</static><pose>1.1250 0.6400 0.0010 0 0 1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="T3_serve_mark"><static>true</static><pose>1.1615 0.6400 0.0010 0 0 3.1416</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T4_v_serve_mark"><static>true</static><pose>1.1450 0.3200 0.0010 0 0 -1.5708</pose>
+    <model name="T4_v_serve_mark"><static>true</static><pose>1.1250 0.3200 0.0010 0 0 -1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="T4_serve_mark"><static>true</static><pose>1.1615 0.3200 0.0010 0 0 3.1416</pose>
@@ -282,13 +282,13 @@
     <model name="T5_v_serve_mark"><static>true</static><pose>0.6900 0.2085 0.0010 0 0 1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T5_serve_mark"><static>true</static><pose>0.6900 0.2250 0.0010 0 0 3.1416</pose>
+    <model name="T5_serve_mark"><static>true</static><pose>0.6900 0.2450 0.0010 0 0 3.1416</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="T6_v_serve_mark"><static>true</static><pose>1.0350 0.2085 0.0010 0 0 1.5708</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
-    <model name="T6_serve_mark"><static>true</static><pose>1.0350 0.2250 0.0010 0 0 3.1416</pose>
+    <model name="T6_serve_mark"><static>true</static><pose>1.0350 0.2450 0.0010 0 0 3.1416</pose>
       <link name="link"><visual name="v"><geometry><box><size>0.0770 0.0960 0.0020</size></box></geometry><material><diffuse>1.00 0.45 0.70 0.80</diffuse><ambient>1.00 0.45 0.70 0.80</ambient></material></visual></link>
     </model>
     <model name="doosan_base"><static>true</static><pose>-0.1350 0.4800 0.0600 0 0 0.0000</pose>

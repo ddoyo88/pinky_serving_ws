@@ -318,7 +318,7 @@ def free_layout(out, c):
         ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)
         nx, ny = normal[side]
         half = ty / 2 if side in ('down', 'up') else tx / 2
-        d = half + g + body_hw
+        d = half + mm(t.get('gap', L.get('side_gap', 20))) + body_hw   # 가로 자리 옆 간격 (2026-12-23: 40, 20은 테이블에 닿음)
         bx, by = cx + nx * d - ux * tb['x'], cy + ny * d - uy * tb['x']
         back_s = mm(t.get('side_in', L.get('side_in', 150)))
         into = -1 if t.get('enter', 'forward') == 'forward' else 1
