@@ -29,7 +29,7 @@ def sdf_model(bx):
         geom = f'<geometry><box><size>{sx:.4f} {sy:.4f} {sz:.4f}</size></box></geometry>'
     rgba = ' '.join(f'{v:.2f}' for v in (*bx.color, bx.alpha))
     collision = f'<collision name="c">{geom}</collision>' if bx.collide else ''
-    return (f'    <model name="{bx.name}"><static>true</static><pose>{x:.4f} {y:.4f} {z:.4f} 0 0 0</pose>\n'
+    return (f'    <model name="{bx.name}"><static>true</static><pose>{x:.4f} {y:.4f} {z:.4f} 0 0 {bx.yaw:.4f}</pose>\n'
             f'      <link name="link">{collision}<visual name="v">{geom}'
             f'<material><diffuse>{rgba}</diffuse><ambient>{rgba}</ambient></material></visual></link>\n'
             f'    </model>\n')
@@ -158,7 +158,10 @@ def draw_preview(lay, path):
             ax.add_patch(Circle((x, y), sx / 2, fc=(*b.color, b.alpha), ec='#888', lw=0.6,
                                 ls='--' if b.name.startswith('zone_turn') else '-'))
         else:
-            ax.add_patch(Rectangle((x - sx / 2, y - sy / 2), sx, sy, fc=(*b.color, b.alpha), ec='#444', lw=0.6))
+            c, sn = math.cos(b.yaw), math.sin(b.yaw)
+            pts = [(x + c * u - sn * v, y + sn * u + c * v) for u, v in
+                   ((-sx / 2, -sy / 2), (sx / 2, -sy / 2), (sx / 2, sy / 2), (-sx / 2, sy / 2))]
+            ax.add_patch(Polygon(pts, closed=True, fc=(*b.color, b.alpha), ec='#444', lw=0.6))
     for name, (x, y) in lay.tables.items():
         ax.text(x, y, name, ha='center', va='center', fontsize=12, weight='bold')
     fp = footprint(lay.raw)

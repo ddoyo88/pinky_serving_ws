@@ -6,69 +6,69 @@
 #   Nav2 plans each trip to front_<pickup> (facing east), then the robot backs back_in m straight in
 poses:
   serve_T1:
-    x: 0.5
-    y: 0.637
-    yaw: -1.571
+    x: 0.596
+    y: 0.735
+    yaw: 3.142
   front_serve_T1:
-    x: 0.5
-    y: 0.537
-    yaw: -1.571
+    x: 0.746
+    y: 0.735
+    yaw: 3.142
   serve_T2:
-    x: 0.85
-    y: 0.637
-    yaw: -1.571
+    x: 1.101
+    y: 0.735
+    yaw: 3.142
   front_serve_T2:
-    x: 0.85
-    y: 0.537
-    yaw: -1.571
+    x: 0.951
+    y: 0.735
+    yaw: 3.142
   serve_T3:
-    x: 1.056
+    x: 0.437
     y: 0.48
     yaw: 3.142
   front_serve_T3:
-    x: 0.805
+    x: 0.337
     y: 0.48
     yaw: 3.142
   serve_T4:
-    x: 1.056
+    x: 1.047
     y: 0.48
     yaw: 3.142
   front_serve_T4:
-    x: 0.805
+    x: 0.947
     y: 0.48
     yaw: 3.142
   serve_T5:
-    x: 0.85
-    y: 0.323
-    yaw: 1.571
+    x: 0.596
+    y: 0.225
+    yaw: 3.142
   front_serve_T5:
-    x: 0.85
-    y: 0.423
-    yaw: 1.571
+    x: 0.746
+    y: 0.225
+    yaw: 3.142
   serve_T6:
-    x: 0.5
-    y: 0.323
-    yaw: 1.571
+    x: 1.101
+    y: 0.225
+    yaw: 3.142
   front_serve_T6:
-    x: 0.5
-    y: 0.423
-    yaw: 1.571
+    x: 0.951
+    y: 0.225
+    yaw: 3.142
   pickup_1:
-    x: 0.173
-    y: 0.38
-    yaw: 0.0
+    x: 0.175
+    y: 0.31
+    yaw: -0.785
   front_pickup_1:
-    x: 0.373
-    y: 0.38
-    yaw: 0.0
+    x: 0.317
+    y: 0.168
+    yaw: -0.785
   pickup_2:
-    x: 0.173
-    y: 0.58
-    yaw: 0.0
+    x: 0.175
+    y: 0.65
+    yaw: 0.785
   front_pickup_2:
-    x: 0.373
-    y: 0.58
-    yaw: 0.0
+    x: 0.317
+    y: 0.792
+    yaw: 0.785
 serves:
   serve_T1: T1
   serve_T2: T2
@@ -80,212 +80,212 @@ furniture:
 - name: T1_table
   kind: table
   rect:
-  - 0.425
+  - 0.635
   - 0.81
-  - 0.575
+  - 0.785
   - 0.96
 - name: T1_chair0_seat
   kind: seat
   rect:
-  - 0.355
+  - 0.565
   - 0.85
-  - 0.425
+  - 0.635
   - 0.92
 - name: T1_chair0_back
   kind: back
   rect:
-  - 0.355
+  - 0.565
   - 0.85
-  - 0.363
+  - 0.573
   - 0.92
 - name: T1_chair1_seat
   kind: seat
   rect:
-  - 0.575
+  - 0.785
   - 0.85
-  - 0.645
+  - 0.855
   - 0.92
 - name: T1_chair1_back
   kind: back
   rect:
-  - 0.637
+  - 0.847
   - 0.85
-  - 0.645
+  - 0.855
   - 0.92
 - name: T2_table
   kind: table
   rect:
-  - 0.775
+  - 1.14
   - 0.81
-  - 0.925
+  - 1.29
   - 0.96
 - name: T2_chair0_seat
   kind: seat
   rect:
-  - 0.705
+  - 1.07
   - 0.85
-  - 0.775
+  - 1.14
   - 0.92
 - name: T2_chair0_back
   kind: back
   rect:
-  - 0.705
+  - 1.07
   - 0.85
-  - 0.713
+  - 1.078
   - 0.92
 - name: T2_chair1_seat
   kind: seat
   rect:
-  - 0.925
+  - 1.29
   - 0.85
-  - 0.995
+  - 1.36
   - 0.92
 - name: T2_chair1_back
   kind: back
   rect:
-  - 0.987
+  - 1.352
   - 0.85
-  - 0.995
+  - 1.36
   - 0.92
 - name: T3_table
   kind: table
   rect:
-  - 1.095
-  - 0.58
-  - 1.245
-  - 0.73
+  - 0.61
+  - 0.405
+  - 0.76
+  - 0.555
 - name: T3_chair0_seat
   kind: seat
   rect:
-  - 1.025
-  - 0.62
-  - 1.095
-  - 0.69
+  - 0.65
+  - 0.335
+  - 0.72
+  - 0.405
 - name: T3_chair0_back
   kind: back
   rect:
-  - 1.025
-  - 0.62
-  - 1.033
-  - 0.69
+  - 0.65
+  - 0.335
+  - 0.72
+  - 0.343
 - name: T3_chair1_seat
   kind: seat
   rect:
-  - 1.245
-  - 0.62
-  - 1.315
-  - 0.69
+  - 0.65
+  - 0.555
+  - 0.72
+  - 0.625
 - name: T3_chair1_back
   kind: back
   rect:
-  - 1.307
-  - 0.62
-  - 1.315
-  - 0.69
+  - 0.65
+  - 0.617
+  - 0.72
+  - 0.625
 - name: T4_table
   kind: table
   rect:
-  - 1.095
-  - 0.23
-  - 1.245
-  - 0.38
+  - 1.22
+  - 0.405
+  - 1.37
+  - 0.555
 - name: T4_chair0_seat
   kind: seat
   rect:
-  - 1.025
-  - 0.27
-  - 1.095
-  - 0.34
+  - 1.26
+  - 0.335
+  - 1.33
+  - 0.405
 - name: T4_chair0_back
   kind: back
   rect:
-  - 1.025
-  - 0.27
-  - 1.033
-  - 0.34
+  - 1.26
+  - 0.335
+  - 1.33
+  - 0.343
 - name: T4_chair1_seat
   kind: seat
   rect:
-  - 1.245
-  - 0.27
-  - 1.315
-  - 0.34
+  - 1.26
+  - 0.555
+  - 1.33
+  - 0.625
 - name: T4_chair1_back
   kind: back
   rect:
-  - 1.307
-  - 0.27
-  - 1.315
-  - 0.34
+  - 1.26
+  - 0.617
+  - 1.33
+  - 0.625
 - name: T5_table
   kind: table
   rect:
-  - 0.775
+  - 0.635
   - 0.0
-  - 0.925
+  - 0.785
   - 0.15
 - name: T5_chair0_seat
   kind: seat
   rect:
-  - 0.705
+  - 0.565
   - 0.04
-  - 0.775
+  - 0.635
   - 0.11
 - name: T5_chair0_back
   kind: back
   rect:
-  - 0.705
+  - 0.565
   - 0.04
-  - 0.713
+  - 0.573
   - 0.11
 - name: T5_chair1_seat
   kind: seat
   rect:
-  - 0.925
+  - 0.785
   - 0.04
-  - 0.995
+  - 0.855
   - 0.11
 - name: T5_chair1_back
   kind: back
   rect:
-  - 0.987
+  - 0.847
   - 0.04
-  - 0.995
+  - 0.855
   - 0.11
 - name: T6_table
   kind: table
   rect:
-  - 0.425
+  - 1.14
   - 0.0
-  - 0.575
+  - 1.29
   - 0.15
 - name: T6_chair0_seat
   kind: seat
   rect:
-  - 0.355
+  - 1.07
   - 0.04
-  - 0.425
+  - 1.14
   - 0.11
 - name: T6_chair0_back
   kind: back
   rect:
-  - 0.355
+  - 1.07
   - 0.04
-  - 0.363
+  - 1.078
   - 0.11
 - name: T6_chair1_seat
   kind: seat
   rect:
-  - 0.575
+  - 1.29
   - 0.04
-  - 0.645
+  - 1.36
   - 0.11
 - name: T6_chair1_back
   kind: back
   rect:
-  - 0.637
+  - 1.352
   - 0.04
-  - 0.645
+  - 1.36
   - 0.11
 free:
   pickups:

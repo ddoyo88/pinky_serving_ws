@@ -3,10 +3,12 @@
 Everything comes from pinky_serving_sim's installed files (generated from cafe_layout.yaml),
 so the page always matches the map Nav2 uses.
 """
+import math
 import os
 from pathlib import Path
 
 import cv2
+
 import yaml
 
 
@@ -44,9 +46,21 @@ def load(share=None):
     tsize = [v / 1000 for v in layout['furniture']['table']['size'][:2]]
     tables = [{'name': n, 'x': t['center'][0] / 1000, 'y': t['center'][1] / 1000, 'w': tsize[0], 'h': tsize[1]}
               for n, t in layout['tables'].items()]
-    zones = [{'name': n, 'rect': [v / 1000 for v in z['rect']],
-              'color': '#%02x%02x%02x' % tuple(int(c * 255) for c in z['color'])}
-             for n, z in layout.get('zones', {}).items()]
+    def corners(z):
+        # zone outline (m): rect turned by yaw (deg) about its centre (tilted pickup zones, 2026-12-23)
+        x0, y0, x1, y1 = (v / 1000 for v in z['rect'])
+        a = math.radians(z.get('yaw', 0)); c, sn = math.cos(a), math.sin(a)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        return [[round(cx + c * u - sn * w, 4), round(cy + sn * u + c * w, 4)]
+                for u, w in (((x0 - x1) / 2, (y0 - y1) / 2), ((x1 - x0) / 2, (y0 - y1) / 2),
+                             ((x1 - x0) / 2, (y1 - y0) / 2), ((x0 - x1) / 2, (y1 - y0) / 2))]
+
+    zones = []
+    for n, z in layout.get('zones', {}).items():
+        poly = corners(z)
+        xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+        zones.append({'name': n, 'rect': [min(xs), min(ys), max(xs), max(ys)], 'poly': poly,     # rect = bounding box
+                      'color': '#%02x%02x%02x' % tuple(int(c * 255) for c in z['color'])})
     pose_file = yaml.safe_load((share / 'config' / 'poses.yaml').read_text())
     poses = pose_file['poses']
 

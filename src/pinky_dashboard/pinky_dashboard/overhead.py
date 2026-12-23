@@ -229,7 +229,7 @@ class OverheadCamera:
         over = img.copy()
         for z in info.get('zones', []):
             x0, y0, x1, y1 = z['rect']
-            poly = self.project([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], k)
+            poly = self.project([tuple(p) for p in z.get('poly') or [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], k)
             c = z.get('color', '#3399ff').lstrip('#')
             bgr = (int(c[4:6], 16), int(c[2:4], 16), int(c[0:2], 16))
             cv2.fillPoly(over, [poly], bgr)

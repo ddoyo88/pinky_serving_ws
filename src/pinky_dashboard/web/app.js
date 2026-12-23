@@ -276,8 +276,9 @@ function drawMap(s) {
     const owner = /^pickup_/.test(z.name) ? s.robots.find(inZone) : null;
     const col = owner ? owner.color : z.color;
     ctx.fillStyle = col + '26'; ctx.strokeStyle = col + 'aa'; ctx.lineWidth = 1; ctx.setLineDash(owner ? [5, 3] : []);
-    ctx.fillRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
-    ctx.strokeRect(v.X(x0), v.Y(y1), (x1 - x0) * v.k, (y1 - y0) * v.k);
+    const poly = z.poly || [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];   // tilted pickup zones (2026-12-23)
+    ctx.beginPath(); poly.forEach(([x, y], i) => (i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y))));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = col; ctx.font = '600 11px system-ui';
     // pickup_1 -> 픽업 1, pickup_2 -> 픽업 2 (either robot: the free one on the side it comes out on)

@@ -27,6 +27,7 @@ class Box:
     collide: bool = True   # False = floor marking (seen by camera only, not lidar)
     alpha: float = 1.0
     kind: str = 'box'      # 'box' or 'cylinder' (size = (d, d, h))
+    yaw: float = 0.0       # rad about z (floor markings: tilted pickup zones, 2026-12-23)
 
 
 @dataclass
@@ -139,7 +140,7 @@ def load(path=LAYOUT):
     for name in z:
         x0, y0, x1, y1 = map(mm, z[name]['rect'])
         b.append(Box(f'zone_{name}', ((x0 + x1) / 2, (y0 + y1) / 2, 0.0005), (x1 - x0, y1 - y0, 0.001),
-                     tuple(z[name]['color']), collide=False, alpha=0.6))
+                     tuple(z[name]['color']), collide=False, alpha=0.6, yaw=math.radians(z[name].get('yaw', 0))))
     if free:
         free_layout(out, c)
     elif ring:
@@ -308,6 +309,21 @@ def free_layout(out, c):
             if not any(bb.name == mark for bb in out.boxes):
                 out.boxes.append(Box(mark, (mx, my, 0.001), (tb['length'], tb['width'], 0.002), PINK, collide=False, alpha=0.8))
             continue
+        if t.get('dock') == 'side':                   # 가로로 대기 (2026-12-23): 테이블 옆면을 따라 동/서를 보고 섬
+            yaw = heading[t.get('face', 'east')]
+            ux = round(math.cos(yaw), 9)
+            sy = {'down': -1, 'up': 1}[side]
+            body_hw = mm(r['body']['width']) / 2
+            by = cy + sy * (ty / 2 + g + body_hw)     # body side edge serve_gap from the table face
+            bx = cx - ux * tb['x']                    # cup holder (behind the body) centred on the table
+            back_s = mm(L.get('side_in', 150))
+            out.poses[f'serve_{name}'] = (round(bx, 4), round(by, 4), round(yaw, 4))
+            into = -1 if t.get('enter', 'forward') == 'forward' else 1     # forward: from behind; back: backs in from ahead
+            out.poses[f'front_serve_{name}'] = (round(bx + into * ux * back_s, 4), round(by, 4), round(yaw, 4))
+            out.serves[f'serve_{name}'] = name
+            out.boxes.append(Box(f'{name}_serve_mark', (cx, by, 0.001), (tb['length'], tb['width'], 0.002), PINK,
+                                 collide=False, alpha=0.8))
+            continue
         yaw = heading[side]
         ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)      # robot faces away from the table
         half = ty / 2 if side in ('down', 'up') else tx / 2
@@ -323,9 +339,14 @@ def free_layout(out, c):
     for name, z in c['zones'].items():
         if name.startswith('pickup'):
             x0, y0, x1, y1 = (mm(v) for v in z['rect'])
-            px = x0 + mm(r['wall_gap']) + rear
-            out.poses[name] = (round(px, 4), round((y0 + y1) / 2, 4), 0.0)
-            out.poses[f'front_{name}'] = (round(px + pb, 4), round((y0 + y1) / 2, 4), 0.0)
+            # zone yaw (deg, 2026-12-23): the rect turned about its centre; the robot faces along the zone's +x,
+            # cup holder wall_gap from the zone's -x end (toward the arm)
+            a = math.radians(z.get('yaw', 0))
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            lx = -(x1 - x0) / 2 + mm(r['wall_gap']) + rear
+            px, py = cx + lx * math.cos(a), cy + lx * math.sin(a)
+            out.poses[name] = (round(px, 4), round(py, 4), round(a, 4))
+            out.poses[f'front_{name}'] = (round(px + pb * math.cos(a), 4), round(py + pb * math.sin(a), 4), round(a, 4))
     out.free = {'pickups': sorted(n for n in c['zones'] if n.startswith('pickup')), 'back_in': back, 'pickup_back_in': pb}
 
 
