@@ -29,14 +29,14 @@ furniture:
 # 모든 테이블 자리 두 개 (2026-12-23 사용자): serve_T = 가로(로봇 동서), alt → serve_T_v = 세로(로봇 남북).
 #   T1 · T2 · T5 · T6 세로 = 통로 쪽 면에 수직으로 곧게 후진. T3 · T4 세로 = 서쪽 면을 따라 북(T3) / 남(T4)을 보고 섬.
 #   대시보드가 음료 올림 때 상대 로봇 자리 · 픽업 자리와 겹치지 않는 자리를 고름 (loop.clearance_margin, 자동 계산).
-#   2026-12-23: 픽업존 다시 가로로 나란히(f 자리), T1 · T5 x 690, T2 x 1020, T3 · T4 위아래로 10 mm씩 벌림.
+#   2026-12-23: 픽업존 다시 가로로 나란히(f 자리), T1 · T5 x 690, T2 · T6 x 1020, T3 · T4 위아래로 10 mm씩 벌림. 2026-12-24: 돌 자리를 위아래 줄에서 35 mm 넘게 (turn).
 tables:
-  T1: {center: [690, 885], serve: down, dock: side, face: west, enter: forward, turn: [985, 640], side_in: 150, chairs: x, alt: {serve: down}}
-  T2: {center: [1020, 885], serve: down, dock: side, face: west, enter: back, turn: [580, 640], side_in: 70, chairs: x, alt: {serve: down}}
-  T3: {center: [1295, 640], serve: west, chairs: y, alt: {serve: west, dock: side, face: north, turn: [1050, 330], side_in: 150}}
-  T4: {center: [1295, 320], serve: west, chairs: y, alt: {serve: west, dock: side, face: south, turn: [1050, 630], side_in: 150}}
-  T5: {center: [690, 75], serve: up, dock: side, face: west, enter: forward, turn: [985, 320], side_in: 150, chairs: x, alt: {serve: up}}
-  T6: {center: [1035, 75], serve: up, dock: side, face: west, enter: back, turn: [595, 320], side_in: 70, chairs: x, alt: {serve: up}}
+  T1: {center: [690, 885], serve: down, dock: side, face: west, enter: forward, turn: [985, 615], side_in: 150, chairs: x, alt: {serve: down}}
+  T2: {center: [1020, 885], serve: down, dock: side, face: west, enter: back, turn: [580, 615], side_in: 70, chairs: x, alt: {serve: down}}
+  T3: {center: [1295, 640], serve: west, turn: [800, 615], chairs: y, alt: {serve: west, dock: side, face: north, turn: [1020, 350], side_in: 150}}
+  T4: {center: [1295, 320], serve: west, turn: [800, 345], chairs: y, alt: {serve: west, dock: side, face: south, turn: [1020, 610], side_in: 150}}
+  T5: {center: [690, 75], serve: up, dock: side, face: west, enter: forward, turn: [985, 345], side_in: 150, chairs: x, alt: {serve: up}}
+  T6: {center: [1020, 75], serve: up, dock: side, face: west, enter: back, turn: [580, 345], side_in: 70, chairs: x, alt: {serve: up}}
 
 loop:
   mode: free

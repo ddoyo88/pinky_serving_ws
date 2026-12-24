@@ -308,6 +308,29 @@ def free_layout(out, c):
     body_hw = mm(r['body']['width']) / 2
     normal = {'down': (0, -1), 'up': (0, 1), 'west': (-1, 0), 'east': (1, 0)}
 
+    def make_lane(stop, turn, front, base, yaw, into):
+        """turn_<stop> (open floor, the robot turns to yaw there) -> S-curve (straight along yaw, smooth step across)
+        -> front -> straight on to the stop. Heading along it = the path tangent (+ pi when backing, into = 1)."""
+        (tx_, ty_), (fx, fy), (bx, by) = turn, front, base
+        ux, uy = round(math.cos(yaw), 9), round(math.sin(yaw), 9)
+        out.poses[f'turn_{stop}'] = (round(tx_, 4), round(ty_, 4), round(yaw, 4))
+        along = (fx - tx_) * ux + (fy - ty_) * uy
+        n = max(2, int(abs(along) / 0.01))
+        lane = []
+        for i in range(n + 1):
+            k = i / n
+            sm = 3 * k * k - 2 * k ** 3
+            lane.append([tx_ + ux * along * k + (fx - tx_ - ux * along) * sm,
+                         ty_ + uy * along * k + (fy - ty_ - uy * along) * sm, yaw])
+        m = max(2, int(math.hypot(bx - fx, by - fy) / 0.01))
+        lane += [[fx + (bx - fx) * i / m, fy + (by - fy) * i / m, yaw] for i in range(1, m + 1)]
+        for i in range(len(lane)):
+            a_, b_ = lane[max(i - 1, 0)], lane[min(i + 1, len(lane) - 1)]
+            mv = math.atan2(b_[1] - a_[1], b_[0] - a_[0]) + (math.pi if into == 1 else 0.0)
+            lane[i][2] = math.atan2(math.sin(mv), math.cos(mv))
+        lane[0][2] = lane[-1][2] = yaw
+        lanes[stop] = [[round(v, 4) for v in q] for q in lane]
+
     def side_dock(mark, stop, t, side, cx, cy, table=None):
         """Robot along a table face (dock: side): its body side serve_gap from the face, cup holder centred on the
         table, heading `face` (along the face). The aisle by the face is too narrow to turn in (turn circle Ø320):
@@ -329,24 +352,7 @@ def free_layout(out, c):
         tx_, ty_ = fx + into * ux * ll + nx * sh, fy + into * uy * ll + ny * sh
         if 'turn' in t:
             tx_, ty_ = (mm(v) for v in t['turn'])
-        out.poses[f'turn_{stop}'] = (round(tx_, 4), round(ty_, 4), round(yaw, 4))
-        along = (fx - tx_) * ux + (fy - ty_) * uy     # S-curve: straight along the heading, smooth step across it
-        n = max(2, int(abs(along) / 0.01))
-        lane = []
-        for i in range(n + 1):
-            k = i / n
-            sm = 3 * k * k - 2 * k ** 3
-            lane.append([tx_ + ux * along * k + (fx - tx_ - ux * along) * sm,
-                         ty_ + uy * along * k + (fy - ty_ - uy * along) * sm, yaw])
-        m = max(2, int(back_s / 0.01))
-        lane += [[fx + (bx - fx) * i / m, fy + (by - fy) * i / m, yaw] for i in range(1, m + 1)]
-        # heading along the S-curve = the path tangent (a differential drive turns with the path; backwards: + pi)
-        for i in range(len(lane)):
-            a_, b_ = lane[max(i - 1, 0)], lane[min(i + 1, len(lane) - 1)]
-            mv = math.atan2(b_[1] - a_[1], b_[0] - a_[0]) + (math.pi if into == 1 else 0.0)
-            lane[i][2] = math.atan2(math.sin(mv), math.cos(mv))
-        lane[-1][2] = yaw
-        lanes[stop] = [[round(v, 4) for v in q] for q in lane]
+        make_lane(stop, (tx_, ty_), (fx, fy), (bx, by), yaw, into)
         out.serves[stop] = table or mark
         robot_mark(mark, bx, by, yaw)
 
@@ -361,6 +367,8 @@ def free_layout(out, c):
         bk = mm(t['back_in']) if 'back_in' in t else back
         out.poses[stop] = (round(bx, 4), round(by, 4), round(yaw, 4))
         out.poses[f'front_{stop}'] = (round(bx + ux * bk, 4), round(by + uy * bk, 4), round(yaw, 4))
+        if 'turn' in t:                               # turn on open floor away from the rows, gentle lane back to front (2026-12-24)
+            make_lane(stop, tuple(mm(v) for v in t['turn']), (bx + ux * bk, by + uy * bk), (bx, by), yaw, 1)
         out.serves[stop] = table
         robot_mark(mark, bx, by, yaw)
 

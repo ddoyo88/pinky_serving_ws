@@ -164,20 +164,24 @@ def test_only_a_robot_that_can_still_take_the_pocket_gives_way_there():
 
 
 def test_dashboard_map_carries_traffic_data():
-    # the live manager reads pockets and lanes from cafe_map, not from poses.yaml directly
+    # the live manager reads its traffic data from cafe_map, not from poses.yaml directly.
+    # Current cafe (2026-12-24): free driving, two stops per table, conflicts worked out by generate
     import pathlib
     from pinky_dashboard import cafe_map
     info = cafe_map.load(pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim')['info']
-    ow = info['oneway']                                  # current cafe: one-way loop
-    assert ow and len(ow['path']) > 50 and ow['stops']['pickup_1'] == 0
-    assert {f'serve_T{k}' for k in range(1, 7)} <= set(ow['stops'])
+    free = info['free']
+    assert free and free['pickups'] == ['pickup_1', 'pickup_2']
+    assert {f'serve_T{k}' for k in range(1, 7)} | {f'serve_T{k}_v' for k in range(1, 7)} <= set(info['serves'])
+    assert free['conflicts'] and free['blocks'] and free['bad'] == []
+    assert all(a in info['serves'] or a.startswith('pickup') for p in free['conflicts'] for a in p)
 
 
 # ---------------------------------------------------------------- one-way loop (6-table cafe, 2026-12-19)
 def _oneway():
     import pathlib
     import yaml
-    data = yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / 'pinky_serving_sim' / 'config' / 'poses.yaml').read_text())
+    # the one-way loop cafe (git 251befc, 2026-12-22): the live layout is free driving now, so a saved copy
+    data = yaml.safe_load((pathlib.Path(__file__).resolve().parent / 'fixtures' / 'poses_oneway.yaml').read_text())
     return data['oneway'], data['poses']
 
 
