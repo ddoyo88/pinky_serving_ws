@@ -558,7 +558,9 @@ function renderService(s) {
         <span style="margin-left:auto"></span><button class="ghost tiny" data-sstart="${r.id}">시작</button><button class="ghost tiny" data-sstop="${r.id}">정지</button></div>
       <div class="svc-sim" data-c="sim"><span class="muted small">시뮬 · 음료 올림 →</span>
         ${v.tables.map((t) => `<button class="primary tiny" data-sload="${r.id}" data-table="${t}">${t}</button>`).join('')}
-        <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div></div>`).join('');
+        <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div>
+      <div class="row" data-c="fail" hidden><span class="muted small">실패 — 스스로 복구해 다시 시도 중</span>
+        <button class="primary tiny" data-sretry="${r.id}" style="margin-left:auto">지금 다시 시도</button></div></div>`).join('');
   }
   let busy = 0;
   s.robots.forEach((r) => {
@@ -582,6 +584,7 @@ function renderService(s) {
       b.title = '';
     });
     el.querySelector('[data-staken]').disabled = st.state !== 'at_table';
+    q('fail').hidden = st.state !== 'failed';
     el.querySelector('[data-sstart]').disabled = !!st.running;
     el.querySelector('[data-sstop]').disabled = !st.running;
   });
@@ -624,6 +627,7 @@ $('svc-card').addEventListener('click', (e) => {
   if (b.dataset.sstart) act(b, () => api('/api/service', { action: 'start', robot: b.dataset.sstart }), '서빙 운영 시작');
   if (b.dataset.sstop) act(b, () => api('/api/service', { action: 'stop', robot: b.dataset.sstop }), '서빙 운영 정지');
   if (b.dataset.sload) act(b, () => api('/api/service', { action: 'loaded', robot: b.dataset.sload, table: b.dataset.table }), `음료 올림: ${b.dataset.table} → 출발`);
+  if (b.dataset.sretry) act(b, () => api('/api/service', { action: 'retry', robot: b.dataset.sretry }), '복구 · 다시 시도');
   if (b.dataset.staken) act(b, () => api('/api/service', { action: 'taken', robot: b.dataset.staken }), '음료 가져감 → 돌아옴');
 });
 

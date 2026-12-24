@@ -255,11 +255,13 @@ class Fleet:
             return self.service.loaded(rid, str(b.get('table', '')))
         if a == 'taken':
             return self.service.taken(rid)
+        if a == 'retry':
+            return self.service.retry(rid)
         if a == 'clear':
             return self.service.clear()
         if a == 'reset_stats':
             return self.service.reset_stats()
-        raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / loaded / taken / clear / reset_stats)')
+        raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / loaded / taken / retry / clear / reset_stats)')
 
     def teleop(self, robot_id, linear, angular):
         """수동 조종 (held button). Refused while Nav2 or a serving tour drives the robot; stop always goes."""

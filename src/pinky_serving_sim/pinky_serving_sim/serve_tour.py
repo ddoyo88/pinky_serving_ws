@@ -39,6 +39,7 @@ from rclpy.time import Time
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
+RETRY_S = 30.0         # free driving: stuck away from its pickup spot -> recovery and another try this often (s)
 TABLES = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']
 TURN_OUT = 0.20        # m east of a pickup pose: where a robot turns when it leaves / before it backs into a pickup zone.
                        # Further east (the aisle west end, x ~0.50) leaves ~0 mm to the middle chairs when spinning;
@@ -461,15 +462,24 @@ def service_free(a, data, nav, run, where, publish_route, hold):
     states: idle / to_table / at_table / returning / failed."""
     poses, F = data['poses'], data['free']
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    inbox = {'tray/loaded': None, 'tray/taken': None}
+    inbox = {'tray/loaded': None, 'tray/taken': None, 'service/retry': None}   # retry: dashboard "다시 시도"
     for topic in inbox:
         nav.create_subscription(String, topic, lambda m, t=topic: inbox.__setitem__(t, m.data), qos)
     state_pub = nav.create_publisher(String, 'service/state', qos)
     serves = data.get('serves') or {}
     tables = sorted(set(serves.values()))
 
+    last_say = {}
+
+    def say_note(note):
+        """same state again with a note (the dashboard shows it on the robot card)"""
+        if last_say:
+            say(last_say['state'], **{**{k: v for k, v in last_say.items() if k not in ('state', 't', 'note')}, 'note': note})
+
     def say(state, **kw):
         kw.update(state=state, t=time.time())
+        last_say.clear()
+        last_say.update(kw)
         state_pub.publish(String(data=json.dumps(kw, ensure_ascii=False)))
         print(f'  [{state}] ' + ' '.join(f'{k}={v}' for k, v in kw.items() if k not in ('state', 't')), flush=True)
 
@@ -614,7 +624,7 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             return 'failed'
         return align(final_yaw, label) if final_yaw is not None else 'ok'
 
-    def move(frm, to, label):
+    def move_once(frm, to, label):
         """from spot frm (pose name, or None = wherever the robot is) to spot to: out, across, in.
         Side-dock tables (lanes): out = back along the lane to turn_<frm>, across to turn_<to>, in = along the lane."""
         if frm and dist(poses[frm]) < 0.06:
@@ -623,13 +633,92 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                     return 'failed'
             elif straight(poses['front_' + frm], label + ' (out)') != 'ok':
                 return 'failed'
-        if across(poses[('turn_' if to in lanes else 'front_') + to], label) != 'ok':
+        if across(poses[('turn_' if to in lanes else 'front_') + to], label, tries=8) != 'ok':
             return 'failed'
         if to in lanes:                               # square up at the turn spot first: the lane starts along the stop heading
             if align(poses[to]['yaw'], label + ' (square up)') != 'ok':
                 return 'failed'
             return lane_go(lanes[to], label + ' (in, lane)', poses[to]['yaw'])
         return straight(poses[to], label + ' (in, backwards)')
+
+    from std_srvs.srv import Empty
+    nomotion = nav.create_client(Empty, 'request_nomotion_update')
+
+    def relocalize():
+        """AMCL: a few updates without motion (after contact the wheels slip and the estimate drifts)"""
+        for _ in range(5):
+            if nomotion.service_is_ready():
+                nomotion.call_async(Empty.Request())
+            settle(0.3)
+
+    def escape(label):
+        """Back out to open floor along the way the robot came in: the nearest lane (turn spot -> stop) or straight
+        leg (front_<x> -> x) it is on, backwards to its open end. Out in the open already: nothing to do."""
+        me = where()
+        if not me:
+            return 'failed'
+        best = None                                   # (distance to the way, kind, name, index)
+        for name, pts in lanes.items():
+            k = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - me[0], pts[i][1] - me[1]))
+            d = math.hypot(pts[k][0] - me[0], pts[k][1] - me[1])
+            if k > 0 and (best is None or d < best[0]):
+                best = (d, 'lane', name, k)
+        for name in [n for n in poses if 'front_' + n in poses and n not in lanes]:
+            f_, t_ = poses['front_' + name], poses[name]
+            dx, dy = t_['x'] - f_['x'], t_['y'] - f_['y']
+            L2 = dx * dx + dy * dy or 1e-9
+            u = ((me[0] - f_['x']) * dx + (me[1] - f_['y']) * dy) / L2
+            if 0.05 < u <= 1.2:                       # between its front and the stop (a bit past: pushed in)
+                d = abs((me[0] - f_['x']) * dy - (me[1] - f_['y']) * dx) / math.sqrt(L2)
+                if best is None or d < best[0]:
+                    best = (d, 'leg', name, u)
+        if best is None or best[0] > 0.08:
+            return shove(label)
+        _, kind, name, k = best
+        print(f'  {label}: recovery — backing out of {name} ({kind})', flush=True)
+        if kind == 'lane':
+            return lane_go(list(reversed(lanes[name][:k + 1])), label + ' (recovery, lane out)')
+        return straight(poses['front_' + name], label + ' (recovery, out)')
+
+    def shove(label, d=0.10):
+        """out in the open but stuck (another robot right beside it, no room to turn): straight ahead d, or if that
+        is blocked straight back d, without turning (the collision monitor stops it short of anything)"""
+        for sgn in (1, -1):
+            me = where()
+            if not me:
+                return 'failed'
+            n = 10
+            pts = [(me[0] + sgn * d * math.cos(me[2]) * i / n, me[1] + sgn * d * math.sin(me[2]) * i / n, me[2])
+                   for i in range(n + 1)]
+            r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse',
+                                          goal_checker_id='line_goal_checker'), Clock0())
+            moved = where()
+            gone = math.hypot(moved[0] - me[0], moved[1] - me[1]) if moved else 0.0
+            print(f'  {label}: recovery — {"ahead" if sgn > 0 else "back"} {gone * 1000:.0f} mm ({r})', flush=True)
+            if gone > d / 2:
+                return 'ok'
+        return 'failed'
+
+    def recover(label):
+        """after a failed leg: stop, forget stale obstacles, settle the pose estimate, back out to open floor"""
+        say_note(f'recovering ({label})')
+        nav.clearLocalCostmap()
+        nav.clearGlobalCostmap()
+        relocalize()
+        r = escape(label)
+        relocalize()
+        return r
+
+    def move(frm, to, label, tries=3):
+        """move_once with recovery in between: back out to open floor, then from wherever the robot is"""
+        for attempt in range(tries):
+            wait_hold()
+            if move_once(frm if attempt == 0 else None, to, label) == 'ok':
+                return 'ok'
+            if attempt + 1 < tries:
+                print(f'  {label}: failed — recovery {attempt + 1}/{tries - 1}', flush=True)
+                recover(label)
+        return 'failed'
 
     for _ in range(300):                                  # TF (AMCL map -> odom) may come a while after start
         if where():
@@ -643,9 +732,15 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         if dist(poses[home]) > 0.05:
             say('returning', zone=home, note='going to its own pickup spot')
             if move(None, home, 'home') != 'ok':
-                say('failed', zone=home, note='could not get into the pickup spot')
-                while rclpy.ok() and dist(poses[home]) > 0.05:
-                    spin(1.0)
+                # stuck: try again by itself every RETRY_S, or at once on the dashboard's "다시 시도"
+                say('failed', zone=home, note=f'could not get into the pickup spot — retrying in {RETRY_S:.0f} s')
+                end = time.time() + RETRY_S
+                new('service/retry')
+                while rclpy.ok() and time.time() < end and dist(poses[home]) > 0.05:
+                    spin(0.2)
+                    if new('service/retry') is not None:
+                        break
+                recover('home')
             continue
         say('idle', zone=home, tables=tables)
         msg = None
@@ -658,8 +753,9 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             say('idle', zone=home, tables=tables, note=f'unknown table/stop {table!r} {stop!r}')
             continue
         say('to_table', table=table, stop=stop, zone=home)
-        if move(home, stop, 'to ' + table) != 'ok':
-            say('failed', table=table, stop=stop, note='could not reach the table')
+        if move(home, stop, 'to ' + table) != 'ok':       # gave up on the table: back home with the drink still on
+            say('failed', table=table, stop=stop, note='could not reach the table — coming back with the drink')
+            recover('to ' + table)
             continue
         arrived = time.time()
         deadline = arrived + a.pickup_wait
@@ -674,8 +770,7 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         say('returning', table=table, stop=stop, taken=taken, arrived=arrived, left=time.time(), zone=home, claim=home)
         if move(stop, home, 'home') != 'ok':
             say('failed', table=table, note='could not get back into the pickup spot')
-            while rclpy.ok() and dist(poses[home]) > 0.05:
-                spin(1.0)
+            recover('home')                               # the loop above keeps trying
 
 
 def service_oneway(a, data, nav, follow, where, free_wait, publish_route):

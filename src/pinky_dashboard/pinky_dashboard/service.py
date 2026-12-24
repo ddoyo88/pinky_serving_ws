@@ -179,7 +179,7 @@ class Service:
             if r == rid:
                 continue
             st = self.state_of(r)
-            if st.get('state') in ('to_table', 'at_table', 'returning') and st.get('table'):
+            if st.get('state') in ('to_table', 'at_table', 'returning', 'failed') and st.get('table'):
                 busy.add(st.get('stop') or f"serve_{st['table']}")
             if st.get('zone'):
                 homes.add(st['zone'])
@@ -214,6 +214,14 @@ class Service:
         if self.state_of(rid).get('state') != 'at_table':
             raise RuntimeError(f"{node.robot['name']}: 테이블에서 기다리는 중이 아닙니다")
         node.tray_taken(by)
+        return True
+
+    def retry(self, rid, by='대시보드'):
+        """실패 뒤 다시 시도: the robot recovers (backs out to open floor) and tries again at once."""
+        node = self.fleet.get(rid)
+        if self.state_of(rid).get('state') != 'failed':
+            raise RuntimeError(f"{node.robot['name']}: 실패 상태가 아닙니다")
+        node.service_retry(by)
         return True
 
     def own_tables(self, zone):

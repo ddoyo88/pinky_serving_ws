@@ -212,6 +212,7 @@ class RobotNode(Node):
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.taken_pub = self.create_publisher(String, 'tray/taken', latched)
         self.move_pub = self.create_publisher(String, 'service/move', latched)
+        self.retry_pub = self.create_publisher(String, 'service/retry', latched)   # 실패 뒤 "다시 시도" (serve_tour free)
         self.loaded_msg = {}            # last tray/loaded (whoever sent it: the arm itself, or us)
         self.create_subscription(String, 'tray/loaded', self.on_loaded, QoSProfile(
             depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -424,6 +425,11 @@ class RobotNode(Node):
             msg['stop'] = stop
         self.loaded_pub.publish(String(data=json.dumps(msg)))
         self.note(f'음료 올림: {table}' + (f' · {stop}' if stop and stop != f'serve_{table}' else '') + f' ({by})')
+
+    def service_retry(self, by='대시보드'):
+        """A robot stuck after a failure: recover and try again now (serve_tour free driving)."""
+        self.retry_pub.publish(String(data=json.dumps({'by': by, 't': time.time()})))
+        self.note(f'다시 시도 ({by})')
 
     def tray_taken(self, by='대시보드'):
         """Simulator stand-in for the tray sensor: the guest took the drink."""
