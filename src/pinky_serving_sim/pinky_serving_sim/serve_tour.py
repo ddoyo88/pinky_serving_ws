@@ -588,10 +588,18 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             if r == 'ok':
                 me = where()
                 print(f'  {label}: controller done at {tuple(round(v, 3) for v in me) if me else None} (try {attempt + 1})', flush=True)
-            else:
-                print(f'  {label}: {r} (try {attempt + 1})', flush=True)
+            elif r != 'held':
+                # forwards-only refused (mostly: no room to turn on the spot toward the path): follow the same path
+                # with the Reverse controller, backwards where the path starts behind the robot (2026-12-24 사용자)
+                print(f'  {label}: {r} (try {attempt + 1}) — same path, backwards/forwards without turning first', flush=True)
                 nav.clearLocalCostmap()
-                settle(1.5)
+                publish_route([(q.pose.position.x, q.pose.position.y) for q in path.poses[::5]] + [(goal['x'], goal['y'])])
+                r2 = run(lambda: nav.followPath(path, controller_id='Reverse', goal_checker_id='line_goal_checker'), Clock0())
+                publish_route([])
+                me = where()
+                print(f'  {label}: reverse-capable {r2} at {tuple(round(v, 3) for v in me) if me else None}', flush=True)
+                if r2 != 'ok':
+                    settle(1.5)
         return 'failed'
 
     lanes = F.get('lanes') or {}
@@ -678,7 +686,26 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         print(f'  {label}: recovery — backing out of {name} ({kind})', flush=True)
         if kind == 'lane':
             return lane_go(list(reversed(lanes[name][:k + 1])), label + ' (recovery, lane out)')
-        return straight(poses['front_' + name], label + ' (recovery, out)')
+        return slide(poses['front_' + name], label + ' (recovery, out)')
+
+    def slide(to, label):
+        """straight to `to` keeping the heading the robot has now: backwards if `to` is behind it, forwards if ahead.
+        No turning on the spot first (in a tight spot there is no room to turn; that is why it is stuck)."""
+        me = where()
+        if not me:
+            return 'failed'
+        d = math.hypot(to['x'] - me[0], to['y'] - me[1])
+        if d < 0.02:
+            return 'ok'
+        n = max(2, int(d / 0.01))
+        pts = [(me[0] + (to['x'] - me[0]) * i / n, me[1] + (to['y'] - me[1]) * i / n, me[2]) for i in range(n + 1)]
+        back = math.cos(math.atan2(to['y'] - me[1], to['x'] - me[0]) - me[2]) < 0
+        r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse',
+                                      goal_checker_id='line_goal_checker'), Clock0())
+        moved = where()
+        left = math.hypot(to['x'] - moved[0], to['y'] - moved[1]) if moved else d
+        print(f'  {label}: {"backwards" if back else "forwards"} {(d - left) * 1000:.0f} of {d * 1000:.0f} mm ({r})', flush=True)
+        return 'ok' if left < 0.03 else 'failed'
 
     def shove(label, d=0.10):
         """out in the open but stuck (another robot right beside it, no room to turn): straight ahead d, or if that
