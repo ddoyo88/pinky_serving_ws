@@ -22,6 +22,8 @@ import time
 
 TICK = 0.5
 MOVE_AGAIN_S = 10.0     # do not repeat a move request sooner than this
+GATE_R = 0.45           # free driving: a robot within this of its own pickup front uses the pickup area (m)
+GATE_MAX_S = 120.0      # never hold a robot at the gate longer than this
 KEEP = 200              # trip records kept
 STALE_S = 5.0           # service/state older than this while serve_tour is not running = not in service
 
@@ -103,6 +105,9 @@ class Service:
         self.last = {}                  # robot -> last service/state seen (by its 't')
         self.sent = {}                  # robot -> time of the last move request
         self.pending = {}               # robot -> (table, by): drink on the tray, every stop of that table blocked
+        self.gate = None                # free driving: robot using the pickup area now (the other waits outside)
+        self.gated = {}                 # robot -> since when the dashboard holds it at the pickup area
+        self.gate_skip = set()          # held GATE_MAX_S already: not again until it has left the area
         self.lock = threading.Lock()
         self.file = os.path.join(getattr(fleet, 'data_dir', '.'), 'service_trips.jsonl')   # every finished trip
         self.history = self.load()
@@ -324,6 +329,8 @@ class Service:
             if stop:
                 self.pending.pop(rid)
                 self.fleet.get(rid).tray_loaded(table, by, stop)
+        if self.free:
+            self.gate_tick(robots)
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
         if len(crossing) > 1 and time.time() - self.sent.get('deadlock', 0) > 30:
             self.sent['deadlock'] = time.time()        # loaded behind the dashboard's back (the real arm)
@@ -337,3 +344,44 @@ class Service:
             other = next((r for r, o in robots.items() if o.get('state') == 'waiting_zone' and o.get('zone') != zone), '')
             name = self.fleet.get(other).robot['name'] if other else '다른 로봇'
             self.fleet.get(rid).service_move(zone, f'{name}이(가) 돌아올 자리를 비움')
+
+    # ------------------------------------------------------------------ free driving: pickup area, one at a time
+    def near_home(self, rid, st):
+        """distance (m) from the robot to the front of its own pickup spot, or None"""
+        info = self.fleet.map['info'] if self.fleet.map else {}
+        front = info.get('poses', {}).get('front_' + (st.get('zone') or ''))
+        pose = self.fleet.get(rid).map_pose()
+        if not front or not pose:
+            return None
+        return ((pose[0] - front['x']) ** 2 + (pose[1] - front['y']) ** 2) ** 0.5
+
+    def gate_tick(self, robots):
+        """Both pickup fronts are 0.2 m apart and a robot needs ~0.32 m to turn: two robots coming home together
+        lock each other in front of the pickup zones (T6 -> T3 pair, 2026-12-25). The first robot to come within
+        GATE_R of its pickup front (coming back, or still leaving) has the area; the other one coming back is held
+        (traffic/hold 'gate': serve_tour stops where it is) until the first one is parked or gone."""
+        near = {}
+        for rid, st in robots.items():
+            d = self.near_home(rid, st) if st.get('state') in ('returning', 'to_table', 'failed') else None
+            near[rid] = d is not None and d < GATE_R
+        g = self.gate
+        if g and not near.get(g):
+            self.gate = g = None
+        if not g:
+            inside = [r for r in robots if near.get(r) and r not in self.gated]
+            if inside:
+                self.gate = g = min(inside, key=lambda r: self.near_home(r, robots[r]) or 9)
+        for rid, st in robots.items():
+            if not near.get(rid):
+                self.gate_skip.discard(rid)
+            want = bool(g and rid != g and near.get(rid) and st.get('state') == 'returning' and rid not in self.gate_skip)
+            since = self.gated.get(rid)
+            if want and since is None:
+                self.gated[rid] = time.time()
+                self.fleet.get(rid).set_hold('gate')
+                self.fleet.get(rid).note(f'서빙 운영: {self.fleet.get(g).robot["name"]}이(가) 픽업존 앞을 쓰는 중 — 잠깐 대기')
+            elif since is not None and (not want or time.time() - since > GATE_MAX_S):
+                del self.gated[rid]
+                if want:                                 # held too long: let it go (its own recovery takes over)
+                    self.gate_skip.add(rid)
+                self.fleet.get(rid).set_hold('')

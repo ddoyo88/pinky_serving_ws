@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the cafe MuJoCo scene to a PNG (README demo picture), no ROS needed.
 
-  MUJOCO_GL=egl python3 scripts/render_scene.py        # 서빙 1 at serve_T2, 서빙 2 at waiting_2 -> docs/assets/cafe_mujoco.png
+  MUJOCO_GL=egl python3 scripts/render_scene.py        # 서빙 1 at serve_T3, 서빙 2 at pickup_2 -> docs/assets/cafe_mujoco.png
   MUJOCO_GL=egl python3 scripts/render_scene.py --pose serving1=pickup serving2=serve_T1 -o /tmp/x.png
 
 Uses the two-robot scene the dashboard sim (multi_sim) last generated
@@ -26,7 +26,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--scene', default=str(Path(os.environ.get('PINKY_MODEL_DIR', Path.home() / '.cache/pinky_mujoco'))
                                            / 'cafe_multi' / 'scene_multi.xml'))
-    ap.add_argument('--pose', nargs='+', default=['serving1=serve_T2', 'serving2=waiting_2'],
+    ap.add_argument('--pose', nargs='+', default=['serving1=serve_T3', 'serving2=pickup_2'],
                     help='robot=pose (pose name in config/poses.yaml)')
     ap.add_argument('-o', '--out', default=str(WS / 'docs/assets/cafe_mujoco.png'))
     ap.add_argument('--size', type=int, nargs=2, default=[1080, 720], metavar=('W', 'H'))
