@@ -685,8 +685,10 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         _, kind, name, k = best
         print(f'  {label}: recovery — backing out of {name} ({kind})', flush=True)
         if kind == 'lane':
-            return lane_go(list(reversed(lanes[name][:k + 1])), label + ' (recovery, lane out)')
-        return slide(poses['front_' + name], label + ' (recovery, out)')
+            r = lane_go(list(reversed(lanes[name][:k + 1])), label + ' (recovery, lane out)')
+        else:
+            r = slide(poses['front_' + name], label + ' (recovery, out)')
+        return r if r == 'ok' else shove(label)        # that way is blocked too: straight ahead / back a little
 
     def slide(to, label):
         """straight to `to` keeping the heading the robot has now: backwards if `to` is behind it, forwards if ahead.

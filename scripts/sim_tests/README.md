@@ -12,4 +12,4 @@
 | `force.sh` | 복구 시험: 서빙 1 → T2, 서빙 2 를 대시보드 규칙 무시하고 막힌 `serve_T3` 로 |
 | `drive.py serving2 fwd x '>=' 0.36` · `turn -90` | 수동 조종 (실제 위치 보고 멈춤, serve_tour 꺼진 로봇만) |
 
-`results/matrix_2026-12-24.jsonl` — 72가지 중 29가지 (서빙 1 먼저, T1–T5 줄), 28 성공 · 1 실패 (T2 → T5).
+`results/matrix_2026-12-24.jsonl` — 72가지 모두 성공 (12-24 · 25).
