@@ -29,3 +29,6 @@ src/pinky_cafe_description/cad/reference/*.step
 calibration/robots_sim.yaml
 scripts/sim_tests/matrix.jsonl
 scripts/sim_tests/matrix.log
+scripts/sim_tests/matrix_*.jsonl
+scripts/sim_tests/matrix_*.log
+scripts/sim_tests/*.log

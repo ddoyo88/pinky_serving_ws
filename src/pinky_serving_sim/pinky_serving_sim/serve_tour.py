@@ -566,8 +566,19 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                 settle(1.0)
         return 'failed'
 
+    def same_spot(prev, label, unstick):
+        """failed again where it failed last time (moved < 1 cm): trying the same thing from there gets nowhere
+        (tight spot, 3-4 cm to a table: T2 -> T3 pair 2026-12-25, 5 and 8 identical tries, ~3 min). Unstick first."""
+        me = where()
+        if me and prev and math.hypot(me[0] - prev[0], me[1] - prev[1]) < 0.01:
+            print(f'  {label}: stuck at the same spot — unsticking first', flush=True)
+            unstick()
+            return None
+        return me
+
     def across(goal, label, tries=15):
         """open leg: navfn path from where the robot is to goal, Free controller (turns to goal's heading at the end)"""
+        stuck = None
         for attempt in range(tries):
             wait_hold()
             nav.clearGlobalCostmap()                      # only the current scan (stale lidar marks block the middle)
@@ -603,6 +614,7 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                 print(f'  {label}: reverse-capable {r2} at {tuple(round(v, 3) for v in me) if me else None}', flush=True)
                 if r2 != 'ok':
                     settle(1.5)
+                    stuck = same_spot(stuck, label, lambda: shove(label, 0.06))   # ahead (or back) 6 cm: room to turn
         return 'failed'
 
     lanes = F.get('lanes') or {}
@@ -612,6 +624,21 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         drives forwards or backwards along it (whichever way the lane runs behind / ahead of the robot). Each retry
         starts from the lane point nearest the robot."""
         end = pts[-1]
+        stuck = None
+
+        def back_up_lane():                               # 8 cm back along the lane, then in again from there
+            me = where()
+            k = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - me[0], pts[i][1] - me[1]))
+            j, d = k, 0.0
+            while j > 0 and d < 0.08:
+                d += math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1])
+                j -= 1
+            if k - j >= 1:
+                run(lambda: nav.followPath(path_msg(nav, [tuple(q) for q in reversed(pts[j:k + 1])]),
+                                           controller_id='Reverse', goal_checker_id='line_goal_checker'), Clock0())
+            else:
+                shove(label, 0.06)
+
         for attempt in range(5):
             wait_hold()
             me = where()
@@ -631,6 +658,7 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             print(f'  {label}: {r} at {tuple(round(v, 3) for v in (me or ()))} (try {attempt + 1})', flush=True)
             if r != 'held':
                 settle(1.0)
+                stuck = same_spot(stuck, label, back_up_lane)
         else:
             return 'failed'
         # parked at the end of a lane, beside the table (side gap 40 mm): turning on the spot swings the tray corner
