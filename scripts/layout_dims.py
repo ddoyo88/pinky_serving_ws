@@ -47,8 +47,18 @@ for a, b, s in (('T2', 'T3', 1), ('T6', 'T4', -1)):
     bx = (B[0] + B[2]) / 2 - cw / 2
     dim(cx_, bx, by, True, c='purple', off=(-24 if s > 0 else 4)); dim(by, cy_, cx_ + 5, False, c='purple')
     dim(A[2], B[0], (A[1] if s > 0 else A[3]) - s * 15, True, c='gray', off=-24 if s > 0 else 4)
+# 트레이 자리 (분홍, 바닥 테이프): poses.yaml 서빙 자리 + 컵 홀더 오프셋 → 트레이 상자
+import math
+P = yaml.safe_load(open('src/pinky_serving_sim/config/poses.yaml'))['poses']
+rb, tr = L['robot']['body'], L['robot']['tray']; off = rb['rear'] - tr['gap'] - tr['length'] / 2
+for n, p in P.items():
+    if not n.startswith(('serve_', 'pickup_')): continue
+    yw = p['yaw']; cx, cy = p['x'] * 1000 + math.cos(yw) * off, p['y'] * 1000 + math.sin(yw) * off
+    hx, hy = (tr['length'] / 2, tr['width'] / 2) if abs(math.cos(yw)) > .7 else (tr['width'] / 2, tr['length'] / 2)
+    ax.add_patch(Rectangle((cx - hx, cy - hy), 2 * hx, 2 * hy, fill=False, ec='deeppink', lw=1.2, ls='--' if n.endswith('_v') else '-'))
+    ax.plot(cx, cy, '+', color='deeppink', ms=5)
 ax.set_xlim(-60, W + 60); ax.set_ylim(-60, H + 60); ax.set_aspect('equal')
 ax.set_xticks(range(0, W + 1, 100)); ax.set_yticks(range(0, H + 1, 100)); ax.grid(alpha=.2)
 ax.set_title(f'Cafe layout dimensions (mm) — floor {W}×{H}, origin = inner bottom-left corner; table label = its bottom-left corner\n'
-             f'table {tw}×{th}, chair {cw}×{cd} (touching table); red/teal = gaps along a row, navy/gray = open middle, purple = diagonal corner gaps')
+             f'table {tw}×{th}, chair {cw}×{cd} (touching table); red/teal = gaps along a row, navy/gray = open middle, purple = diagonal corner gaps; pink = tray drop spots (solid = side-on, dashed = _v end-on, + = centre)')
 fig.savefig('docs/assets/layout_dims.png', dpi=110, bbox_inches='tight'); print('ok')
