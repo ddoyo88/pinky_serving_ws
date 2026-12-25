@@ -515,8 +515,9 @@ def service_free(a, data, nav, run, where, publish_route, hold):
     def yaw_err(me, yaw):
         return abs(math.atan2(math.sin(me[2] - yaw), math.cos(me[2] - yaw)))
 
-    def align(yaw, label):
-        """turn on the spot to yaw (Free controller: rotate to the goal heading) within 3 degrees"""
+    def align(yaw, label, accept=0.08):
+        """turn on the spot to yaw (Free controller: rotate to the goal heading) within 3 degrees; after 5 tries
+        within `accept` (rad) is good enough"""
         for attempt in range(5):
             me = where()
             if not me:
@@ -534,7 +535,9 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             else:
                 settle(0.3)                           # let AMCL catch up before checking again
         me = where()
-        if me and yaw_err(me, yaw) < 0.08:
+        if me and yaw_err(me, yaw) < accept:
+            if yaw_err(me, yaw) >= 0.05:
+                print(f'  {label}: align {math.degrees(yaw_err(me, yaw)):.1f} deg off — good enough', flush=True)
             return 'ok'
         print(f'  {label}: align failed, {math.degrees(yaw_err(me, yaw)) if me else float("nan"):.1f} deg off at '
               f'{tuple(round(v, 3) for v in (me or ()))}', flush=True)
@@ -630,7 +633,10 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                 settle(1.0)
         else:
             return 'failed'
-        return align(final_yaw, label) if final_yaw is not None else 'ok'
+        # parked at the end of a lane, beside the table (side gap 40 mm): turning on the spot swings the tray corner
+        # toward the table and the controller refuses the last few degrees. 6 degrees off moves the tray corner
+        # ~15 mm: still clear, and the cup is served (T1 -> T2 pair, 2026-12-25: 4.8 deg off cost 90 s of recovery)
+        return align(final_yaw, label, accept=0.1) if final_yaw is not None else 'ok'
 
     def move_once(frm, to, label):
         """from spot frm (pose name, or None = wherever the robot is) to spot to: out, across, in.

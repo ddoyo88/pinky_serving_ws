@@ -24,9 +24,17 @@ def at(stop, zone='pickup_2'):
     return {'state': 'at_table', 'table': POSES['serves'][stop], 'stop': stop, 'zone': zone}
 
 
-def test_both_home_every_table_sideways():
+def test_both_home_leaves_room_for_the_other():
+    """가로 first, except T1 · T5: 가로 shuts both stops of T2 · T6, 세로 leaves T2 · T6 세로 (2026-12-25)"""
     s = service({'state': 'idle', 'zone': 'pickup_2'})
-    assert [s.pick_stop('serving1', f'T{k}') for k in range(1, 7)] == [f'serve_T{k}' for k in range(1, 7)]
+    assert [s.pick_stop('serving1', f'T{k}') for k in range(1, 7)] == \
+        ['serve_T1_v', 'serve_T2', 'serve_T3', 'serve_T4', 'serve_T5_v', 'serve_T6']
+
+
+def test_t1_then_t2_both_go():
+    """T1 → T2 pair: the second robot no longer waits for the first to come back"""
+    assert service(at('serve_T1_v')).pick_stop('serving1', 'T2') == 'serve_T2_v'
+    assert service(at('serve_T5_v')).pick_stop('serving1', 'T6') == 'serve_T6_v'
 
 
 def test_neighbour_busy_takes_the_vertical_stop():

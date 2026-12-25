@@ -203,6 +203,7 @@ class Service:
         conflicts = {tuple(sorted(p)) for p in F.get('conflicts') or []}
         bad = set(F.get('bad') or [])
         busy, homes, back = self.busy_stops(rid)
+        ok = []
         for stop in self.stops_of(table):
             if stop in bad or stop in busy:
                 continue
@@ -210,8 +211,19 @@ class Service:
                 continue
             if any((h, stop) in blocks for h in homes) or any((stop, h) in blocks for h in back):
                 continue
-            return stop
-        return None
+            ok.append(stop)
+        if not ok:
+            return None
+        # leave the other robot a way in (2026-12-25 사용자): of the clear stops, the one after which the fewest other
+        # tables have no stop left. T1 가로 shuts both T2 stops, T1 세로 leaves T2 세로 -> T1 세로, and the other
+        # robot can go to T2 at once instead of waiting ~70 s. Ties: the usual order (가로 first).
+        serves = (self.fleet.map['info'] if self.fleet.map else {}).get('serves', {})
+        others = sorted({t for t in serves.values() if t != table})
+
+        def shut(stop):
+            return sum(all(o in bad or tuple(sorted((stop, o))) in conflicts or (stop, o) in blocks
+                           for o in self.stops_of(t)) for t in others)
+        return min(ok, key=lambda st: (shut(st), ok.index(st)))
 
     def taken(self, rid, by='대시보드'):
         """음료 가져감 (simulator stand-in for the tray sensor)."""
