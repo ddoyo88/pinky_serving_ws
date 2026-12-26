@@ -135,7 +135,7 @@ class CupWatch:
             tray_ok = tray_n >= TRAY_FRAC * tray_a
             table_ok = table_n >= TABLE_PX
             still = move_n <= STILL_FRAC * (tray_a + table_a)
-            w['scores'] = {'tray': round(tray_n / max(tray_a, 1), 3), 'table': table_n, 'moving': move_n,
+            w['scores'] = {'tray': round(tray_n / max(tray_a, 1), 3), 'top_px': table_n, 'moving': move_n,   # not 'table': that is the name
                            'tray_ok': tray_ok, 'table_ok': table_ok, 'still': still}
             if tray_ok and table_ok and still:
                 w['ok_since'] = w['ok_since'] or now

@@ -108,4 +108,5 @@ def test_cup_still_on_tray_is_not_taken(monkeypatch):
     w, cam, fleet = make(monkeypatch)
     run(w, cam, [scene(cam)] * 20, monkeypatch)
     assert fleet.service.taken_by == []
-    assert w.state()['serving2']['ready']
+    st = w.state()['serving2']
+    assert st['ready'] and st['table'] == 'T1'
