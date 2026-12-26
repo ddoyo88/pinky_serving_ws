@@ -618,11 +618,13 @@ def service_free(a, data, nav, run, where, publish_route, hold):
 
     def across(goal, label, tries=15):
         """open leg: navfn path from where the robot is to goal, Free controller (turns to goal's heading at the end)"""
-        stuck = None
+        stuck, r = None, None
         for attempt in range(tries):
             wait_hold()
             nav.clearGlobalCostmap()                      # only the current scan (stale lidar marks block the middle)
-            settle(0.4)
+            # after a hold (a person on the path, 2026-12-26) wait for the 1 Hz global costmap to mark what is
+            # still standing there, so the new path goes round it
+            settle(1.3 if r == 'held' else 0.4)
             me = where()
             if me and math.hypot(me[0] - goal['x'], me[1] - goal['y']) < 0.03 and \
                     abs(math.atan2(math.sin(me[2] - goal['yaw']), math.cos(me[2] - goal['yaw']))) < 0.25:

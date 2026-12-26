@@ -70,6 +70,7 @@ def load(share=None):
 
     return {
         'png': png.tobytes() if ok else b'',
+        'grid': image,                                  # grey map (0 = occupied): static obstacles for service.person_tick
         'info': {
             'resolution': float(meta['resolution']),
             'origin': [float(v) for v in meta['origin'][:2]],

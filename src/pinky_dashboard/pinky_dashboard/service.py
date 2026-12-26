@@ -33,6 +33,13 @@ PLAN_AHEAD = 1.0         # m of each moving robot's Nav2 plan compared (both rob
 PLAN_D = 0.20            # m: plan points closer than this (body 0.195 x 0.11 m; T5 stop - T4 lane 0.24 m apart) ...
 PLAN_COS = 0.5           # ...going across or against each other (direction cosine below this; following = Nav2's job)
 PLAN_MAX_S = 45.0        # s: a robot waits at most this long for the other one's path to clear
+PERSON_AHEAD = 0.50      # m of the robot's path checked for something new standing on it (a person figure)
+PERSON_W = 0.09          # m: ...this close to the path (body half width 0.055 + margin)
+PERSON_MIN = 0.06        # m: ...and at least this far ahead of the robot's centre (its own front is 0.042)
+PERSON_N = 3             # lidar points needed (one stray point is noise)
+PERSON_STATIC = 0.04     # m: points this close to the map's walls / tables / chairs are those, not a person
+PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_tour plans again with it in the costmap)
+PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
 PLAN_SWAP_S = 8.0        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
@@ -425,6 +432,7 @@ class Service:
                 self.fleet.get(rid).tray_loaded(table, by, stop)
         if self.free:
             self.gate_tick(robots)
+            self.person_tick(robots)
             self.plan_tick(robots)
             self.near_tick(robots)
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
@@ -457,14 +465,14 @@ class Service:
         p = poses.get(st.get('stop') if st.get('state') == 'to_table' else st.get('zone') or '')
         return (p['x'], p['y']) if p else None
 
-    def path_of(self, rid):
-        """the next PLAN_AHEAD m the robot will drive (its Nav2 plan), or just where it is (reverse leg, standing)"""
+    def path_of(self, rid, ahead=PLAN_AHEAD):
+        """the next `ahead` m the robot will drive (its Nav2 plan), or just where it is (reverse leg, standing)"""
         node = self.fleet.get(rid)
         pose = node.map_pose()
         if not pose:
             return []
         rp = getattr(node, 'remaining_plan', None)
-        pts = rp(pose, PLAN_AHEAD) if rp else []
+        pts = rp(pose, ahead) if rp else []
         route = [tuple(q) for q in (getattr(node, 'route', None) or [])]
         if not pts and len(route) > 1:             # free driving: serve_tour follows its own path (followPath, no
             k = min(range(len(route)), key=lambda i: math.dist(route[i], pose[:2]))   # Nav2 'navigating'): the
@@ -472,9 +480,92 @@ class Service:
             for q in route[k:]:                                                        # from the nearest point on
                 length += math.dist(pts[-1], q)
                 pts.append(q)
-                if length >= PLAN_AHEAD:
+                if length >= ahead:
                     break
         return pts if len(pts) > 1 else [tuple(pose[:2])]
+
+    def static_mask(self):
+        """map cells that are walls / tables / chairs, grown by PERSON_STATIC (AMCL is a few cm off)"""
+        m = self.fleet.map
+        if not m or m.get('grid') is None:
+            return None
+        if getattr(self, '_static', None) is None or self._static[0] is not m:
+            import cv2
+            import numpy as np
+            res = m['info']['resolution']
+            k = max(1, int(round(PERSON_STATIC / res)))
+            occ = (m['grid'] < 128).astype(np.uint8)
+            self._static = (m, cv2.dilate(occ, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))))
+        return self._static[1]
+
+    def is_static(self, pt):
+        mask = self.static_mask()
+        if mask is None:
+            return False
+        info = self.fleet.map['info']
+        res, (ox, oy) = info['resolution'], info['origin']
+        c, r = int((pt[0] - ox) / res), info['height'] - 1 - int((pt[1] - oy) / res)
+        return not (0 <= r < mask.shape[0] and 0 <= c < mask.shape[1]) or bool(mask[r, c])
+
+    def blocking(self, rid, path, robots):
+        """lidar points (not the map, not the other robot) standing on the robot's path ahead -> their centre, or None"""
+        node = self.fleet.get(rid)
+        pose = node.map_pose()
+        if not pose or len(path) < 2 or not hasattr(node, 'scan_points'):
+            return None
+        info = self.fleet.map['info'] if self.fleet.map else {}
+        fp = info.get('footprint') or FOOTPRINT
+        others = [placed(p, fp) for o in robots if o != rid for p in [self.fleet.get(o).map_pose()] if p]
+        hits = []
+        for pt in node.scan_points(pose):
+            if math.dist(pt, pose[:2]) < PERSON_MIN or math.dist(pt, pose[:2]) > PERSON_AHEAD + PERSON_W:
+                continue
+            if min(math.dist(pt, q) for q in path) > PERSON_W:
+                continue
+            if any(point_poly_dist(pt, poly) < 0.05 for poly in others) or self.is_static(pt):
+                continue
+            hits.append(pt)
+        if len(hits) < PERSON_N:
+            return None
+        return (sum(p[0] for p in hits) / len(hits), sum(p[1] for p in hits) / len(hits))
+
+    def person_tick(self, robots):
+        """Something new stands on a moving robot's path (a person figure, 2026-12-26 사용자): stop (traffic/hold
+        'person'); gone within PERSON_WAIT_S -> go on the same way, still there -> let go anyway: serve_tour plans
+        again from a cleared global costmap with the current scan, so the new path goes round it. No new stop for
+        PERSON_COOL_S after going round."""
+        if not hasattr(self, 'person'):
+            self.person = {}
+        now = time.time()
+        for rid, st in robots.items():
+            node = self.fleet.get(rid)
+            p = self.person.get(rid)
+            moving = st.get('state') in ('to_table', 'returning')
+            if p and p['phase'] == 'hold':
+                gone = not moving or self.blocking(rid, p['path'], robots) is None
+                if gone or now - p['since'] >= PERSON_WAIT_S:
+                    if node.hold == 'person':
+                        node.set_hold('')
+                    if gone:
+                        del self.person[rid]
+                        if moving:
+                            node.note('서빙 운영: 길이 비어서 그대로 감')
+                    else:
+                        self.person[rid] = {'phase': 'cool', 'until': now + PERSON_COOL_S}
+                        node.note(f'서빙 운영: {PERSON_WAIT_S:.0f} s 지나도 그대로 — 돌아서 감', 'warn')
+                continue
+            if p and p['phase'] == 'cool':
+                if now < p['until'] and moving:
+                    continue
+                del self.person[rid]
+            if not moving or node.hold:
+                continue
+            path = self.path_of(rid, PERSON_AHEAD)
+            hit = self.blocking(rid, path, robots)
+            if hit:
+                self.person[rid] = {'phase': 'hold', 'since': now, 'path': path, 'at': hit}
+                node.set_hold('person')
+                node.note(f'서빙 운영: 길 앞에 사람(장애물) ({hit[0]:.2f}, {hit[1]:.2f}) — {PERSON_WAIT_S:.0f} s 기다림', 'warn')
 
     def plan_tick(self, robots):
         """Two moving robots whose next metre of path crosses (or runs against) the other's: the one that left

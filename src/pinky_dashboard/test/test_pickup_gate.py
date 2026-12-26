@@ -214,3 +214,70 @@ def test_free_driving_path_from_traffic_route():
         n[r].route, n[r].plan = [(0.2, 0.4)] + n[r].plan[::2], []         # path starts back at the pickup spot
     s.plan_tick(robots)
     assert n['serving2'].hold == 'yield' and n['serving1'].hold == ''
+
+
+def person_service(monkeypatch):
+    import numpy as np
+    from pinky_dashboard import service as svc
+    s, n = near_service()
+    grid = np.full((100, 140), 255, np.uint8)                              # 1.4 x 1.0 m, 1 cm cells, all free
+    s.fleet.map['grid'] = grid
+    s.fleet.map['info'].update(resolution=0.01, origin=[0.0, 0.0], width=140, height=100)
+    clock = {'t': 1000.0}
+    monkeypatch.setattr(svc.time, 'time', lambda: clock['t'])
+    for r in n.values():
+        r.pts = []
+        r.scan_points = (lambda node: lambda pose: node.pts)(r)
+    n['serving1'].pose, n['serving2'].pose = (0.50, 0.44, 0.0), (0.19, 0.58, 0.0)
+    n['serving1'].plan = line((0.50, 0.44), (0.92, 0.44))
+    robots = {'serving1': {'state': 'to_table', 'stop': 'serve_T5_v'}, 'serving2': {'state': 'idle'}}
+    figure = [(0.75 + dx, 0.44 + dy) for dx in (-0.01, 0.0, 0.01) for dy in (-0.01, 0.01)]
+    return s, n, robots, clock, figure, grid
+
+
+def test_person_on_the_path_stop_then_go_on_when_gone(monkeypatch):
+    s, n, robots, clock, figure, _ = person_service(monkeypatch)
+    n['serving1'].pts = figure
+    s.person_tick(robots)
+    assert n['serving1'].hold == 'person'
+    n['serving1'].plan, n['serving1'].pts = [], []                         # stopped (no plan), the figure taken away
+    clock['t'] += 2.0
+    s.person_tick(robots)
+    assert n['serving1'].hold == '' and 'serving1' not in s.person
+
+
+def test_person_still_there_after_5s_go_round_no_new_stop(monkeypatch):
+    s, n, robots, clock, figure, _ = person_service(monkeypatch)
+    n['serving1'].pts = figure
+    s.person_tick(robots)
+    n['serving1'].plan = []
+    clock['t'] += 3.0
+    s.person_tick(robots)
+    assert n['serving1'].hold == 'person'                                  # 3 s: still waiting
+    clock['t'] += 2.1
+    s.person_tick(robots)
+    assert n['serving1'].hold == '' and s.person['serving1']['phase'] == 'cool'
+    n['serving1'].plan = line((0.50, 0.44), (0.92, 0.44))                  # the new path still passes close by
+    clock['t'] += 1.0
+    s.person_tick(robots)
+    assert n['serving1'].hold == ''
+
+
+def test_tables_and_the_other_robot_are_not_a_person(monkeypatch):
+    s, n, robots, clock, figure, grid = person_service(monkeypatch)
+    grid[100 - 1 - 44 - 3:100 - 1 - 44 + 4, 72:79] = 0                    # a table edge at (0.75, 0.44) on the map
+    n['serving1'].pts = figure
+    s.person_tick(robots)
+    assert n['serving1'].hold == ''
+    grid[:, :] = 255
+    s._static = None
+    n['serving2'].pose = (0.80, 0.44, 3.14)                               # the other robot standing there
+    s.person_tick(robots)
+    assert n['serving1'].hold == ''
+
+
+def test_beside_the_path_is_not_in_the_way(monkeypatch):
+    s, n, robots, clock, figure, _ = person_service(monkeypatch)
+    n['serving1'].pts = [(x, y + 0.15) for x, y in figure]               # 15 cm to the side
+    s.person_tick(robots)
+    assert n['serving1'].hold == ''
