@@ -94,12 +94,23 @@ STACCATO = 0.22       # s per note (+ 0.03 s cut in play()) = 0.25 s — 0.15 s 
 REVERSE = [(hz(n), STACCATO) if n != '-' else (0, STACCATO) for n in
            'E6 D#6 E6 D#6 E6 B5 D6 C6 A5 - C5 E5 A5 B5 - E5 G#5 B5 C6'.split()]
 
-# 주행음: 사용자가 준 '자전거' 악보 (2/4). 첫 소절 "따르릉 따르릉 비켜나세요"만 되풀이 (2.4 s)
 # 주행음: 동요 '자전거' 1절 (사용자 계이름 2026-12-26, 박자는 사용자 악보 2/4) — 앞으로 가는 동안 끝까지, 1 s 쉬고 다시
 RIDE = melody('미8 솔8 솔4 미8 솔8 솔4 라8 라8 라8 라8 라2 '       # 미솔솔 미솔솔 라라 라라라
               '솔8 솔8 솔8 솔8 파8 파8 파8 파8 미8 미8 미8 미8 미2 '  # 솔솔솔솔 파파파파 미미미미미
               '미8 솔8 솔4 미8 솔8 솔4 라8 라8 파8 파8 솔2 '          # 미솔솔 미솔솔 라라파파솔
               '파8 파8 파8 파8 미8 미8 미8 미8 레8 레8 솔8 솔8 도2')   # 파파파파 미미미미 레레솔솔도
+SOUNDS = {
+    'depart': [(G5, 0.12), (C6, 0.22)],                # 솔-도: 테이블로 출발
+    'arrive': [(E5, 0.18), (C5, 0.30)],                # 딩동: 테이블 도착 ("음료를 가져가세요")
+    'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
+    'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
+    'ride': RIDE,                                       # 자전거 1절 (앞으로 가는 동안)
+    'reverse': REVERSE,                                 # 엘리제를 위하여 (트럭 후진음, 뒤로 가는 동안 되풀이)
+}
+RIDE_REST_S = 1.0     # 주행음 한 번 끝나고 다시 시작하기 전 쉼
+REVERSE_S = 0.6       # 후진음 사이 쉼
+MOVING = 0.02         # m/s: 이보다 빠르면 움직이는 중 (odom)
+DRIVING = ('to_table', 'returning', 'moving')
 
 
 def play(notes, volume, log, keep=None):
@@ -217,7 +228,7 @@ class Face(Node):
     def sound_loop(self):
         """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the 자전거 song going
         forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
-        log, last_bell = self.get_logger().warning, 0.0
+        last_bell = 0.0
         while rclpy.ok():
             if self.once:
                 name, self.once = self.once, None
