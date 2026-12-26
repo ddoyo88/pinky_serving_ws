@@ -44,7 +44,7 @@ STRIP = 0.40   # m east of the pickup zones: a robot here (not parked) uses the 
 class Fleet:
     """One RobotNode per robot, each in its own Context (domain) with its own executor."""
 
-    def __init__(self, robots, data_dir, ros_args, ws_dir, robots_file=None):
+    def __init__(self, robots, data_dir, ros_args, ws_dir, robots_file=None, overhead=True):
         ids = [r['id'] for r in robots]
         if len(set(ids)) != len(ids):
             raise ValueError(f'robot id가 겹칩니다: {ids}')
@@ -71,7 +71,9 @@ class Fleet:
         self.data_dir = data_dir
         self.service = Service(self)
         self.startup = Startup(self)
-        self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / 'overhead_cameras.yaml',
+        # the ceiling camera is a real USB device: only one dashboard may open it. A sim dashboard running next to
+        # the real one (8080 + 8081, 2026-12-26) took turns with it and both streams kept dropping -> off in --sim
+        self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / ('overhead_cameras.yaml' if overhead else '-'),
                                         layout=lambda: self.map['info'] if self.map else None)
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
@@ -543,12 +545,17 @@ def main(args=None):
     parser.add_argument('--data-dir', default=os.environ.get('PINKY_DASHBOARD_DATA', str(data)))
     parser.add_argument('--robots', default=str(robots_file), help='robot list (config/robots.yaml)')
     parser.add_argument('--web-dir', default=str(web))
+    parser.add_argument('--overhead', action='store_true',
+                        help='open the ceiling camera in --sim too (off by default: the real dashboard owns it)')
     parser.add_argument('--sim', action='store_true',
                         help="simulator: each robot on its sim_domain_id (robots.yaml), never the real robots' domains")
     opts, ros_args = parser.parse_known_args(args)
     WEB_DIR = pathlib.Path(opts.web_dir)
 
     robots, robots_path = load_robots(opts.robots), opts.robots
+    if not opts.sim:             # real robots send the front camera as JPEG (scripts/robot/pi_camera_pub.py)
+        for r in robots:
+            r.setdefault('topics', {}).setdefault('camera', 'camera/image_raw/compressed')
     if opts.sim:                 # sim domains: the simulator's cmd_vel must never reach a real robot
         for r in robots:
             r['domain_id'] = int(r.get('sim_domain_id', r['domain_id']))
@@ -563,7 +570,8 @@ def main(args=None):
             os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
             os.environ['CYCLONEDDS_URI'] = f'file://{dds.resolve()}'
             print(f'[pinky_dashboard] DDS 설정: {dds.resolve()}', flush=True)
-    FLEET = Fleet(robots, opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], robots_path)
+    FLEET = Fleet(robots, opts.data_dir, ros_args, pathlib.Path(robots_file).parents[1], robots_path,
+                  overhead=opts.overhead or not opts.sim)
     FLEET.sim_mode = opts.sim
     print(f"[pinky_dashboard] {'시뮬' if opts.sim else '실물'} 모드: "
           + ', '.join(f"{r['name']} domain {r['domain_id']}" for r in robots), flush=True)

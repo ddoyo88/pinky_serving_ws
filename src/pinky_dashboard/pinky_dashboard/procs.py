@@ -8,6 +8,7 @@ then SIGTERM, then SIGKILL. Output goes to a ring buffer for the page and to
 import collections
 import os
 import re
+import pathlib
 import shlex
 import signal
 import subprocess
@@ -30,6 +31,10 @@ CATALOG = [
                  {'key': 'camera', 'label': '카메라', 'type': 'bool', 'default': True}]},
     {'id': 'bringup', 'name': '실물 bringup', 'kind': 'service',
      'desc': '로봇 라즈베리파이에서 SSH로 실행. 저장된 캘리브레이션 값(wheel_radius · wheel_separation)을 넣음.',
+     'options': []},
+    {'id': 'camera', 'name': '로봇 카메라', 'kind': 'service',
+     'desc': '로봇 앞 카메라(라즈베리파이 CSI) → camera/image_raw/compressed (JPEG 640×480, 10 fps). '
+             'scripts/robot/pi_camera_pub.py 를 SSH로 복사해 로봇에서 실행. 관제 카드에 보임.',
      'options': []},
     {'id': 'nav2', 'name': 'Nav2', 'kind': 'service',
      'desc': 'AMCL + 카페 지도 + 경로 계획. 초기 위치 = 로봇 start_pose. 시뮬이 켜져 있으면 시뮬 시간 사용.',
@@ -169,6 +174,18 @@ class ProcessManager:
             # BatchMode: key login only, never a password prompt; -tt: closing ssh stops the remote launch
             cmd = ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', robot['ssh'],
                    f'bash -lc {shlex.quote(remote)}']
+        elif item == 'camera':
+            if sim_mode:
+                raise RuntimeError('로봇 카메라는 실물 모드에서만 (시뮬은 시뮬 켤 때 카메라 옵션)')
+            if not robot.get('ssh'):
+                raise RuntimeError(f'{robot["name"]}: config/robots.yaml 에 ssh 가 없습니다')
+            script = pathlib.Path(self.fleet.robots_file).resolve().parents[1] / 'scripts' / 'robot' / 'pi_camera_pub.py'
+            remote = ('source /opt/ros/jazzy/setup.bash; export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp; '
+                      '[ -f ~/cyclonedds.xml ] && export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml; '
+                      f'export ROS_DOMAIN_ID={robot["domain_id"]}; exec python3 ~/pinky_serving_camera.py')
+            ssh = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
+            cmd = ['bash', '-c', f'scp -q {" ".join(ssh)} {shlex.quote(str(script))} {robot["ssh"]}:pinky_serving_camera.py && '
+                   f'exec ssh -tt {" ".join(ssh)} {robot["ssh"]} {shlex.quote("bash -lc " + shlex.quote(remote))}']
         elif item == 'nav2':
             cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_nav.launch.py', f'start_pose:={pose}',
                    f'use_sim_time:={str(sim_on).lower()}']

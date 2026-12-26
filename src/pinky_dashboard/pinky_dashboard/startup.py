@@ -70,6 +70,11 @@ class Startup:
                 for r in rids:
                     if not procs.running(r, 'bringup'):
                         procs.start(r, 'bringup', {})
+                    if not procs.running(r, 'camera'):           # front camera on the 관제 card (2026-12-26)
+                        try:
+                            procs.start(r, 'camera', {})
+                        except Exception as error:               # noqa: BLE001 — no camera is no reason to stop
+                            nodes[r].note(f'로봇 카메라: {error}', 'warn')
             self.wait_for(lambda: [name(r) for r in rids if not nodes[r].topic_alive('odom')], ODOM_WAIT, 'base', 'odom')
             self.step('base', 'ok')
             # 2) Nav2 on each robot, until AMCL gives a pose
