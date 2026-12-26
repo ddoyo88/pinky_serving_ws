@@ -40,7 +40,8 @@ PERSON_N = 3             # lidar points needed (one stray point is noise)
 PERSON_STATIC = 0.04     # m: points this close to the map's walls / tables / chairs are those, not a person
 PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_tour plans again with it in the costmap)
 PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
-PLAN_SWAP_S = 8.0        # s: the one going first has not moved and the waiting one is in its way -> swap once
+PLAN_SWAP_S = 8.0
+YIELD_COOL_S = 3.0       # s: after going on again, no new 'yield' stop this long        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
 KEEP = 200              # trip records kept
@@ -596,6 +597,8 @@ class Service:
         'near' rule stopped them at 7-8 cm, too late). Both keep moving whenever their paths do not cross."""
         if not hasattr(self, 'yielded'):
             self.yielded = {}
+        if not hasattr(self, 'yield_cool'):
+            self.yield_cool = {}
         moving = [r for r, st in robots.items() if st.get('state') in ('to_table', 'returning')]
         now = time.time()
         for w in list(self.yielded):                 # let go
@@ -613,8 +616,13 @@ class Service:
             else:
                 pp = self.path_of(p)
                 if not crossing(y['path'], pp):
+                    y['clear_n'] = y.get('clear_n', 0) + 1  # clear twice in a row (1 s): no wait-go-wait-go
+                    if y['clear_n'] < 2:                    # (real 2026-12-26 16:51:18-22, plans flicker)
+                        continue
                     reason = 'clear'
-                elif not y['swapped'] and now - y['since'] > PLAN_SWAP_S and pp and y['p0'] \
+                else:
+                    y['clear_n'] = 0
+                if not reason and not y['swapped'] and now - y['since'] > PLAN_SWAP_S and pp and y['p0'] \
                         and math.dist(pp[0], y['p0']) < 0.03 and in_way(pnode_path := pp, y['path'][0]):
                     del self.yielded[w]             # the waiting one stands in the first one's way: swap once
                     if node.hold == 'yield':
@@ -627,6 +635,7 @@ class Service:
                     node.set_hold('')
                 if reason == 'clear':
                     node.note(f'서빙 운영: {pnode.robot["name"]}의 길이 비켜서 다시 출발')
+                    self.yield_cool[w] = now + YIELD_COOL_S
         if len(moving) != 2 or self.yielded:
             return
         a, b = moving
@@ -645,6 +654,8 @@ class Service:
         node = self.fleet.get(rid)
         if node.hold:                              # held already (pickup gate / near)
             return
+        if not swapped and time.time() < getattr(self, 'yield_cool', {}).get(rid, 0.0):
+            return                                 # just let go: give it a moment before stopping it again
         op = self.path_of(other)
         self.yielded[rid] = {'other': other, 'path': path, 'since': time.time(), 'swapped': swapped,
                              'p0': op[0] if op else None}

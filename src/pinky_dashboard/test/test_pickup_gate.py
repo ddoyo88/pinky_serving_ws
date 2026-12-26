@@ -178,6 +178,8 @@ def test_paths_cross_the_later_one_waits_before_they_meet():
     n['serving1'].pose = (1.115, 0.30, -1.571)                            # down the T4 lane
     n['serving1'].plan = line((1.115, 0.30), (1.115, 0.19))
     s.plan_tick(robots)
+    assert n['serving2'].hold == 'yield'                                  # clear once: not yet (plans flicker)
+    s.plan_tick(robots)
     assert n['serving2'].hold == ''
 
 
