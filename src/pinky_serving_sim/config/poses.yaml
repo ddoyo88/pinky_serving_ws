@@ -1329,8 +1329,6 @@ free:
   - - serve_T4
     - serve_T6
   - - serve_T4_v
-    - serve_T5_v
-  - - serve_T4_v
     - serve_T6
   - - serve_T5
     - serve_T5_v
@@ -1342,6 +1340,9 @@ free:
     - serve_T6
   - - serve_T6
     - serve_T6_v
+  moving_conflicts:
+  - - serve_T4_v
+    - serve_T5_v
   fixed:
     T2: serve_T2_v
     T3: serve_T3_v

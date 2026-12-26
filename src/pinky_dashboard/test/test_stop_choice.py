@@ -70,3 +70,13 @@ def test_fixed_stops():
     assert service(at('serve_T3')).pick_stop('serving1', 'T4') == 'serve_T4'
     assert service(at('serve_T4_v')).pick_stop('serving1', 'T3') is None
     assert service(at('serve_T2_v')).pick_stop('serving1', 'T5') is None
+
+
+def test_t4_t5_clash_only_while_driving():
+    """real 2026-12-26: T4 세로 x T5 세로 bumped while both drove; one standing at its stop is fine (T5 has no 가로 stop,
+    so blocking it the whole time serving1 waited at T4 for the cup kept serving2 home)"""
+    assert service(at('serve_T4_v')).pick_stop('serving1', 'T5') == 'serve_T5_v'
+    going = dict(at('serve_T4_v'), state='to_table')
+    assert service(going).pick_stop('serving1', 'T5') is None
+    back = dict(at('serve_T4_v'), state='returning')
+    assert service(back).pick_stop('serving1', 'T5') is None

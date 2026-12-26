@@ -298,12 +298,15 @@ class Service:
         """(stops the other robots are at, going to or still leaving, their pickup spots, pickup spots they will
         come back to while this robot is out)"""
         busy, homes, back = set(), set(), set()
+        self.driving = set()                       # stops another robot is driving to / from right now
         for r in self.fleet.order:
             if r == rid:
                 continue
             st = self.state_of(r)
             if st.get('state') in ('to_table', 'at_table', 'returning', 'failed') and st.get('table'):
                 busy.add(st.get('stop') or f"serve_{st['table']}")
+                if st.get('state') in ('to_table', 'returning'):
+                    self.driving.add(st.get('stop') or f"serve_{st['table']}")
             if st.get('zone'):
                 homes.add(st['zone'])
                 if st.get('state') != 'idle':
@@ -319,6 +322,7 @@ class Service:
         F = self.free or {}
         blocks = {tuple(p) for p in F.get('blocks') or []}
         conflicts = {tuple(sorted(p)) for p in F.get('conflicts') or []}
+        moving = {tuple(sorted(p)) for p in F.get('moving_conflicts') or []}
         bad = set(F.get('bad') or [])
         busy, homes, back = self.busy_stops(rid)
         ok = []
@@ -327,6 +331,8 @@ class Service:
                 continue
             if any(tuple(sorted((stop, o))) in conflicts for o in busy):
                 continue
+            if any(tuple(sorted((stop, o))) in moving for o in self.driving):
+                continue                           # clashes only while the other one drives there / back
             if any((h, stop) in blocks for h in homes) or any((stop, h) in blocks for h in back):
                 continue
             ok.append(stop)
