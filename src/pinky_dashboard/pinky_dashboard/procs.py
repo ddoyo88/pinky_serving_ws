@@ -36,6 +36,10 @@ CATALOG = [
      'desc': '로봇 앞 카메라(라즈베리파이 CSI) → camera/image_raw/compressed (JPEG 640×480, 10 fps). '
              'scripts/robot/pi_camera_pub.py 를 SSH로 복사해 로봇에서 실행. 관제 카드에 보임.',
      'options': []},
+    {'id': 'face', 'name': '얼굴 화면', 'kind': 'service',
+     'desc': '앞 LCD: 기다릴 때 웃는 얼굴(happy), 테이블로 갈 때 테이블 번호 · LED 띠 = robots.yaml led 색. '
+             'scripts/robot/pi_face.py 를 SSH로 복사해 로봇에서 실행 (service/state를 읽음).',
+     'options': []},
     {'id': 'nav2', 'name': 'Nav2', 'kind': 'service',
      'desc': 'AMCL + 카페 지도 + 경로 계획. 초기 위치 = 로봇 start_pose. 시뮬이 켜져 있으면 시뮬 시간 사용.',
      'options': []},
@@ -174,17 +178,21 @@ class ProcessManager:
             # BatchMode: key login only, never a password prompt; -tt: closing ssh stops the remote launch
             cmd = ['ssh', '-tt', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', robot['ssh'],
                    f'bash -lc {shlex.quote(remote)}']
-        elif item == 'camera':
+        elif item in ('camera', 'face'):
             if sim_mode:
-                raise RuntimeError('로봇 카메라는 실물 모드에서만 (시뮬은 시뮬 켤 때 카메라 옵션)')
+                raise RuntimeError(f'{ITEMS[item]["name"]}은(는) 실물 모드에서만')
             if not robot.get('ssh'):
                 raise RuntimeError(f'{robot["name"]}: config/robots.yaml 에 ssh 가 없습니다')
-            script = pathlib.Path(self.fleet.robots_file).resolve().parents[1] / 'scripts' / 'robot' / 'pi_camera_pub.py'
-            remote = ('source /opt/ros/jazzy/setup.bash; export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp; '
+            src, dst, args = (('pi_camera_pub.py', 'pinky_serving_camera.py', '') if item == 'camera' else
+                              ('pi_face.py', 'pinky_serving_face.py',
+                               ' --rgb ' + ','.join(str(int(v)) for v in robot.get('led') or (255, 255, 255))))
+            script = pathlib.Path(self.fleet.robots_file).resolve().parents[1] / 'scripts' / 'robot' / src
+            remote = ('source /opt/ros/jazzy/setup.bash; [ -f ~/pinky_pro/install/setup.bash ] && source ~/pinky_pro/install/setup.bash; '
+                      'export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp; '
                       '[ -f ~/cyclonedds.xml ] && export CYCLONEDDS_URI=file://$HOME/cyclonedds.xml; '
-                      f'export ROS_DOMAIN_ID={robot["domain_id"]}; exec python3 ~/pinky_serving_camera.py')
+                      f'export ROS_DOMAIN_ID={robot["domain_id"]}; exec python3 ~/{dst}{args}')
             ssh = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
-            cmd = ['bash', '-c', f'scp -q {" ".join(ssh)} {shlex.quote(str(script))} {robot["ssh"]}:pinky_serving_camera.py && '
+            cmd = ['bash', '-c', f'scp -q {" ".join(ssh)} {shlex.quote(str(script))} {robot["ssh"]}:{dst} && '
                    f'exec ssh -tt {" ".join(ssh)} {robot["ssh"]} {shlex.quote("bash -lc " + shlex.quote(remote))}']
         elif item == 'nav2':
             cmd = ['ros2', 'launch', 'pinky_serving_sim', 'cafe_nav.launch.py', f'start_pose:={pose}',
