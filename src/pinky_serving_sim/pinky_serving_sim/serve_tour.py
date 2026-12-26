@@ -543,6 +543,33 @@ def service_free(a, data, nav, run, where, publish_route, hold):
               f'{tuple(round(v, 3) for v in (me or ()))}', flush=True)
         return 'failed'
 
+    def line_in(me, to, d):
+        """path from the robot to `to` that ends straight along to's heading. A sideways offset (the open leg stops
+        up to 3 cm off its goal) is taken out in the first 70 % (smoothstep), not spread over the whole leg: a
+        diagonal line left the robot ~19 deg crooked at a 세로 stop with no room to turn it back (layout l,
+        2026-12-26: serving1 T2_v 70 s, T5_v 45 s)."""
+        n = max(2, int(d / 0.01))
+        ux, uy = math.cos(to['yaw']), math.sin(to['yaw'])
+        dx, dy = me[0] - to['x'], me[1] - to['y']
+        along, lat = dx * ux + dy * uy, -dx * uy + dy * ux
+        if abs(lat) < 0.008:
+            return [(me[0] + (to['x'] - me[0]) * i / n, me[1] + (to['y'] - me[1]) * i / n, to['yaw']) for i in range(n + 1)]
+        xy = []
+        for i in range(n + 1):
+            t = i / n
+            k = min(1.0, t / 0.7)
+            a_, l_ = along * (1 - t), lat * (1 - k * k * (3 - 2 * k))
+            xy.append((to['x'] + a_ * ux - l_ * uy, to['y'] + a_ * uy + l_ * ux))
+        pts = []
+        for i, (x, y) in enumerate(xy):
+            j = min(i + 1, n)
+            h = math.atan2(xy[j][1] - xy[j - 1][1], xy[j][0] - xy[j - 1][0])
+            if math.cos(h - to['yaw']) < 0:               # backing in: the robot faces the other way
+                h += math.pi
+            pts.append((x, y, h))
+        pts[-1] = (to['x'], to['y'], to['yaw'])
+        return pts
+
     def straight(to, label):
         """straight line from where the robot is to `to`, keeping to's heading: forwards or backwards (the Reverse
         controller drives either way, slowly, correcting the heading). Lined up to to's heading before and after
@@ -555,8 +582,18 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             d = math.hypot(to['x'] - me[0], to['y'] - me[1])
             if d < 0.02:
                 return 'ok'
-            n = max(2, int(d / 0.01))
-            pts = [(me[0] + (to['x'] - me[0]) * i / n, me[1] + (to['y'] - me[1]) * i / n, to['yaw']) for i in range(n + 1)]
+            ux, uy = math.cos(to['yaw']), math.sin(to['yaw'])
+            lat = -(me[0] - to['x']) * uy + (me[1] - to['y']) * ux
+            if abs(lat) > 0.015 and d < 0.15 and attempt == 0:
+                # well off sideways and close: first 6 cm further out along the heading (open floor, room), so
+                # the sideways part is taken out over ~11 cm instead of ~7 (20 deg instead of 30)
+                out = 0.06 * (1 if (me[0] - to['x']) * ux + (me[1] - to['y']) * uy > 0 else -1)
+                po = [(me[0] + out * ux * i / 6, me[1] + out * uy * i / 6, to['yaw']) for i in range(7)]
+                run(lambda: nav.followPath(path_msg(nav, po), controller_id='Reverse',
+                                           goal_checker_id='line_goal_checker'), Clock0())
+                me = where() or me
+                d = math.hypot(to['x'] - me[0], to['y'] - me[1])
+            pts = line_in(me, to, d)
             r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse',
                                           goal_checker_id='line_goal_checker'), Clock0())
             if r == 'ok' and dist(to) < 0.03:

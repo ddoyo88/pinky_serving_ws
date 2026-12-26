@@ -190,7 +190,7 @@ controller_server:
       transform_tolerance: 0.2
       use_cancel_deceleration: false
       cancel_deceleration: 3.2
-      interpolate_curvature_after_goal: false
+      interpolate_curvature_after_goal: true    # 2026-12-26: 목표 몇 cm 앞에서 몇 mm 어긋나면 곡률이 커져 곧은 후진 끝에서 ~20° 돌아감(세로 자리) → 목표 뒤로 이어서 계산
     # 자유 주행 (2026-12-22, cafe loop.mode free): 가운데 빈 곳을 오가는 짧은 구간 (navfn 경로). 앞만, 짧게 내다보고
     # (카페가 1.37 m), 목표에 닿으면 제자리에서 방향을 맞춤 (가운데에서만 돌도록 목표는 테이블 · 픽업존 앞).
     Free:
