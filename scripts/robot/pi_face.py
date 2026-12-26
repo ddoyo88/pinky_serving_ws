@@ -70,7 +70,15 @@ class Face(Node):
         self.a = a
         self.rgb = tuple(int(v) for v in a.rgb.split(','))
         from pinky_emotion.pinky_lcd import LCD
-        self.lcd = LCD()
+        for i in range(10):       # right after boot the GPIO lines may not be ready yet ('GPIO not allocated')
+            try:
+                self.lcd = LCD()
+                break
+            except Exception as e:
+                if i == 9:
+                    raise
+                self.get_logger().warning(f'LCD not ready ({e}), trying again in 3 s')
+                time.sleep(3.0)
         self.led = None
         try:
             from pinkylib import LED

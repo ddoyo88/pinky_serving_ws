@@ -284,6 +284,7 @@ ros2 run pinky_dashboard cafe_bridge --ros-args -p url:=http://localhost:8081   
 - 서빙 2가 파랑 픽업(pickup_1)으로 들어감 (2026-12-26): 자유 주행 서빙 운영은 켜질 때 **가장 가까운** 픽업을 자기 자리로 삼았음 — 실행 탭 기본 투어가 서빙 2를 pickup_1에 세워 둔 채 서빙 운영을 켜서. → 대시보드가 `robots.yaml` `start_pose`를 `serve_tour --home`으로 넘김(서빙 1 = pickup_1 파랑, 서빙 2 = pickup_2 노랑), 다른 데 서 있으면 먼저 자기 자리로 감.
 - 뒤 LED가 파랑으로 남아 있던 것: 축구 때 `pinky_display.py`가 LED 띠(pinkylib, 8칸)에 팀 색을 켜 둔 것. 공식 `pinky_lamp_control`(GPIO 19)은
   이 로봇에서 보이는 LED가 없음 → 얼굴 화면(`pi_face.py`)이 LED 띠도 맡음 (`robots.yaml` `led`).
+- 재부팅 직후 '실물로 시작'에서 얼굴 화면이 안 나옴: `pi_face.py`가 LCD를 켜다 `lgpio.error: 'GPIO not allocated'`로 꺼짐(부팅 1분 안, bringup과 같이 켤 때). 1분 뒤 다시 켜니 정상 → LCD 켜기를 3 s 간격 10번까지 다시 시도. 그래도 안 나오면 실행 탭에서 '얼굴 화면'을 다시 켬.
 - **자유 주행 경우의 수 (2026-12-22, 진행 중):** 찾아서 고친 것
   - Nav2 도착 판정이 여러 개면 FollowPath에 `goal_checker_id`를 꼭 줘야 함(빈 이름은 전부 거절) → serve_tour 모든 호출에 이름 지정.
   - 곧은 구간 끝에 각도 오차 14°까지 '도착' → 비뚤게 선 채 회전하다 트레이 모서리가 옆 픽업존 로봇에 닿아 충돌 감시가 멈춤
