@@ -1,7 +1,7 @@
 # 핑키 서빙 로봇 목록 — pinky_dashboard, 2대 시뮬 launch(cafe_sim_two.launch.py)가 읽음.
 #
 # 로봇마다 ROS_DOMAIN_ID를 나눕니다. 실물 2대 = 축구 프로젝트 때 쓴 핑키 2대 그대로 (2026-12-19):
-#   서빙 1 = 노랑 pinky1 (domain 37), 서빙 2 = 파랑 raspi (domain 38). DDS = CycloneDDS 유니캐스트(~/cyclonedds.xml Peers):
+#   서빙 1 = pinky1 (domain 37, LED · 관제 파랑), 서빙 2 = raspi (domain 38, LED · 관제 노랑) — 노랑 · 파랑 이름은 축구 때 것. DDS = CycloneDDS 유니캐스트(~/cyclonedds.xml Peers):
 #   이 PC의 IP가 두 로봇의 ~/cyclonedds.xml <Peer>에, 두 로봇 IP가 이 PC의 ~/cyclonedds.xml <Peer>에 있어야 함.
 # sim_domain_id: 시뮬은 이 도메인(47 · 48)에서만 — 대시보드를 --sim 으로 켜면 씀. 실물과 같은 도메인에서 시뮬을 켜면
 #   시뮬의 cmd_vel로 실물 로봇이 움직이므로, 실물 모드 대시보드는 시뮬을 거부함. pinky_pro @ b1600c3 의 bringup 은 namespace 를 지원하지 않고
@@ -20,7 +20,7 @@ robots:
     domain_id: 37             # 노랑 pinky1 (축구 프로젝트)
     sim_domain_id: 47
     namespace: ''
-    color: '#ff5fa2'
+    color: '#2f80ed'          # 관제 색 = LED와 같게 파랑 (2026-12-26, 분홍이라 헷갈림)
     start_pose: pickup_1      # 픽업 1 (팔 앞 아래)
     led: [0, 90, 255]         # 뒤 LED 띠 · 얼굴 화면 띠 = 파랑 (2026-12-26)
     marker: 20                # 로봇 위 ArUco 마커 번호 (상부 카메라로 위치 잡기, 2026-12-26)
@@ -30,7 +30,7 @@ robots:
     domain_id: 38             # 파랑 raspi (축구 프로젝트)
     sim_domain_id: 48
     namespace: ''
-    color: '#4fb3ff'
+    color: '#e6a800'          # 관제 색 = LED와 같게 노랑
     start_pose: pickup_2      # 픽업 2 (팔 앞 위)
     led: [255, 180, 0]        # 뒤 LED 띠 · 얼굴 화면 띠 = 노랑 (2026-12-26)
     marker: 21                # 로봇 위 ArUco 마커 번호

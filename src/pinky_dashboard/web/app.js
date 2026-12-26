@@ -114,7 +114,7 @@ let robotsSig = '';
 function render(s) {
   if (!SEL || !s.robots.find((x) => x.id === SEL)) { SEL = s.robots[0].id; connect(); }
   R = s.robots.find((x) => x.id === SEL);
-  document.documentElement.style.setProperty('--robot', R.color || '#ff5fa2');
+  document.documentElement.style.setProperty('--robot', R.color || '#2f80ed');
   // header: one pill per robot, each with its own stop
   $('robot-pills').innerHTML = s.robots.map((r) => {
     const [st] = robotStatus(r);
@@ -355,7 +355,7 @@ function poly(ctx, v, pose, pts) {
   ctx.closePath();
 }
 function drawRobotLayers(ctx, v, r, pass) {
-  const m = r.monitor, col = r.color || '#ff5fa2';
+  const m = r.monitor, col = r.color || '#2f80ed';
   const pose = m.pose;
   const fp = MAP.footprint || [[0.04, 0.077], [0.04, -0.077], [-0.2, -0.077], [-0.2, 0.077]];
   if (pass === 'under') {

@@ -13,7 +13,7 @@
   --odom: #ff5fa2;
   --gt: #4fb3ff;
   --radius: 10px;
-  --robot: #ff5fa2;       /* selected robot color (set from config/robots.yaml) */
+  --robot: #2f80ed;       /* selected robot color (set from config/robots.yaml) */
   --mono: ui-monospace, "JetBrains Mono", "D2Coding", Menlo, monospace;
 }
 * { box-sizing: border-box; }

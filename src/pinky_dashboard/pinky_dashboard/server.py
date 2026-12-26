@@ -52,6 +52,7 @@ class Fleet:
             raise ValueError(f'robot id가 겹칩니다: {ids}')
         self.order = ids
         self.robots_file = str(robots_file or pathlib.Path(ws_dir) / 'config' / 'robots.yaml')
+        self.colors_file, self.colors_stamp = pathlib.Path(ws_dir) / 'config' / 'robots.yaml', None
         self.nodes, self.contexts, self.executors = {}, [], []
         for robot in robots:
             robot.setdefault('domain_id', int(os.environ.get('ROS_DOMAIN_ID', 0)))
@@ -87,6 +88,20 @@ class Fleet:
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
             if p:
                 node.start_pose = (p['x'], p['y'], p['yaw'])
+
+    def refresh_colors(self):
+        """관제 색 (robots.yaml color) without a restart: re-read when the file changes (2026-12-26)."""
+        try:
+            stamp = self.colors_file.stat().st_mtime
+            if stamp == self.colors_stamp:
+                return
+            self.colors_stamp = stamp
+            for r in (yaml.safe_load(self.colors_file.read_text()) or {}).get('robots', []):
+                node = self.nodes.get(r.get('id'))
+                if node and r.get('color'):
+                    node.robot['color'] = r['color']
+        except (OSError, yaml.YAMLError, AttributeError):
+            pass
 
     def refresh_map(self):
         """(Re)load the cafe map when its files changed (`generate` after a layout edit): the 관제 page
@@ -130,6 +145,7 @@ class Fleet:
         fleet['overhead'] = self.overhead.state()
         fleet['cups'] = self.cups.state() if self.cups else {}
         fleet['locate'] = self.locator.state()
+        self.refresh_colors()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
