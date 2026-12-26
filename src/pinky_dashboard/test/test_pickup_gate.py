@@ -53,3 +53,26 @@ def test_leaving_robot_waits_while_the_other_comes_in():
     assert s.gate == 'serving2' and n['serving1'].hold == 'gate'
     s.gate_tick({'serving1': {'state': 'to_table', 'zone': 'pickup_1'}, 'serving2': {'state': 'idle', 'zone': 'pickup_2'}})
     assert s.gate == 'serving1' and n['serving1'].hold == ''
+
+
+def test_robot_at_t6_goes_home_before_the_one_it_blocks():
+    """72-pair T3 -> T6 (2026-12-26): serving2 at serve_T6_v stands where serving1 turns in front of pickup_1.
+    serving1 coming home waits outside; serving2 is never held there and goes home first."""
+    s, n = service()
+    n['serving2'].pose = (0.539, 0.342, 1.571)                 # serve_T6_v
+    n['serving1'].pose = (0.70, 0.62, -2.5)                    # coming down from T3, 0.38 m from front_pickup_1
+    s.gate_tick({'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'at_table', 'zone': 'pickup_2'}})
+    assert n['serving1'].hold == 'gate' and n['serving2'].hold == ''
+    s.gate_tick({'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'returning', 'zone': 'pickup_2'}})
+    assert n['serving1'].hold == 'gate' and n['serving2'].hold == '' and s.gate == 'serving2'
+    n['serving2'].pose = (0.188, 0.58, 0.0)                    # parked in pickup_2
+    s.gate_tick({'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'idle', 'zone': 'pickup_2'}})
+    assert n['serving1'].hold == ''
+
+
+def test_not_blocked_when_the_other_is_far():
+    s, n = service()
+    n['serving2'].pose = (1.12, 0.80, 1.571)                   # serve_T3_v
+    n['serving1'].pose = (0.60, 0.45, 3.0)
+    s.gate_tick({'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'at_table', 'zone': 'pickup_2'}})
+    assert n['serving1'].hold == ''

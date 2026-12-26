@@ -18,12 +18,15 @@ It also keeps a record of every trip (table, times, taken or timed out).
 import json
 import os
 import threading
+import math
 import time
 
 TICK = 0.5
 MOVE_AGAIN_S = 10.0     # do not repeat a move request sooner than this
 GATE_R = 0.45           # free driving: a robot within this of its own pickup front uses the pickup area (m)
 GATE_MAX_S = 120.0      # never hold a robot at the gate longer than this
+DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
+FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
 KEEP = 200              # trip records kept
 STALE_S = 5.0           # service/state older than this while serve_tour is not running = not in service
 
@@ -93,6 +96,31 @@ def moves(robots, zones):
             out.append((blocker, free[0]))
             held.add(free[0])
     return out
+
+
+def placed(pose, pts):
+    x, y, th = pose[:3]
+    c, si = math.cos(th), math.sin(th)
+    return [(x + c * a - si * b, y + si * a + c * b) for a, b in pts]
+
+
+def point_poly_dist(pt, poly):
+    """distance from a point to a polygon (0 inside)"""
+    x, y = pt
+    inside = False
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    if inside:
+        return 0.0
+    best = float('inf')
+    for i in range(len(poly)):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % len(poly)]
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / ((dx * dx + dy * dy) or 1e-12)))
+        best = min(best, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
+    return best
 
 
 class Service:
@@ -377,6 +405,22 @@ class Service:
             return None
         return ((pose[0] - front['x']) ** 2 + (pose[1] - front['y']) ** 2) ** 0.5
 
+    def dock_blocker(self, rid, robots):
+        """the other robot standing where `rid` has to turn in front of its own pickup spot, or None.
+        A robot serving T6 stands in pickup_1's turning space (T1: pickup_2's) — 72-pair T3 -> T6, 2026-12-26."""
+        info = self.fleet.map['info'] if self.fleet.map else {}
+        front = info.get('poses', {}).get('front_' + (robots.get(rid, {}).get('zone') or ''))
+        if not front:
+            return None
+        fp = info.get('footprint') or FOOTPRINT
+        for o, st in robots.items():
+            if o == rid or st.get('state') not in ('to_table', 'at_table', 'returning', 'failed'):
+                continue
+            pose = self.fleet.get(o).map_pose()
+            if pose and point_poly_dist((front['x'], front['y']), placed(pose, fp)) < DOCK_R:
+                return o
+        return None
+
     def gate_tick(self, robots):
         """Both pickup fronts are 0.2 m apart and a robot needs ~0.32 m to turn: two robots coming home together
         lock each other in front of the pickup zones (T6 -> T3 pair, 2026-12-25). The first robot to come within
@@ -387,13 +431,18 @@ class Service:
         for rid, st in robots.items():
             d = self.near_home(rid, st) if st.get('state') in ('returning', 'to_table', 'failed') else None
             near[rid] = d is not None and d < GATE_R
+        # a robot whose turning space another robot stands in cannot use the area: that other one goes first
+        blk = {rid: self.dock_blocker(rid, robots) for rid, st in robots.items()
+               if st.get('state') in ('returning', 'to_table')}
         g = self.gate
+        if g and blk.get(g):
+            self.gate = g = None
         # the area is held for one leg: leaving it, or coming back. A short table trip (T5: never 0.45 m away) must
         # not carry the claim from leaving to coming back (T5 -> T2 pair 2026-12-26: both robots locked 4 cm apart)
         if g and (not near.get(g) or robots.get(g, {}).get('state') != self.gate_state):
             self.gate = g = None
         if not g:
-            inside = [r for r in robots if near.get(r)]
+            inside = [r for r in robots if near.get(r) and not blk.get(r)] or [r for r in robots if near.get(r)]
             if inside:                                    # leaving first (it is on its way out), then the nearer one
                 self.gate = g = min(inside, key=lambda r: (robots[r].get('state') == 'returning',
                                                            self.near_home(r, robots[r]) or 9))
@@ -402,13 +451,15 @@ class Service:
             if not near.get(rid):
                 self.gate_skip.discard(rid)
             # anyone else in the area waits where it is: coming back (outside), or still parked at its pickup spot
-            want = bool(g and rid != g and near.get(rid) and st.get('state') in ('returning', 'to_table')
+            blocked = bool(blk.get(rid) and st.get('state') == 'returning')    # waits until the other one has left
+            want = bool(((g and rid != g) or blocked) and near.get(rid) and st.get('state') in ('returning', 'to_table')
                         and rid not in self.gate_skip)
             since = self.gated.get(rid)
             if want and since is None:
                 self.gated[rid] = time.time()
                 self.fleet.get(rid).set_hold('gate')
-                self.fleet.get(rid).note(f'서빙 운영: {self.fleet.get(g).robot["name"]}이(가) 픽업존 앞을 쓰는 중 — 잠깐 대기')
+                who = g if g and rid != g else blk.get(rid)
+                self.fleet.get(rid).note(f'서빙 운영: {self.fleet.get(who).robot["name"]}이(가) 픽업존 앞을 쓰는 중 — 잠깐 대기')
             elif since is not None and (not want or time.time() - since > GATE_MAX_S):
                 del self.gated[rid]
                 if want:                                 # held too long: let it go (its own recovery takes over)
