@@ -58,9 +58,15 @@ def test_far_tables_do_not_interfere():
 
 
 def test_fixed_stops():
-    """사용자 2026-12-26: T2 · T5 always back in (세로), T3 · T4 always alongside (옆면) — even when the other stop is
-    clear; T3 + T4 and T2 + T5 then take turns (generate: their stops conflict)"""
+    """사용자 2026-12-26: T2 · T5 back in (세로), T3 · T4 alongside (옆면) whenever clear; on a clash with the other robot
+    the 가로 stop (T2 · T5 가로 are too steep: none) — T2 + T4: T4 가로, T3 + T5: T3 가로, T3 + T4: only both 가로,
+    T2 + T5: wait"""
     s = service({'state': 'idle', 'zone': 'pickup_2'})
-    assert [s.stops_of(t) for t in ('T2', 'T3', 'T4', 'T5')] == [['serve_T2_v'], ['serve_T3_v'], ['serve_T4_v'], ['serve_T5_v']]
+    assert [s.stops_of(t) for t in ('T2', 'T3', 'T4', 'T5')] == \
+        [['serve_T2_v'], ['serve_T3_v', 'serve_T3'], ['serve_T4_v', 'serve_T4'], ['serve_T5_v']]
+    assert [s.pick_stop('serving1', t) for t in ('T2', 'T3', 'T4', 'T5')] == ['serve_T2_v', 'serve_T3_v', 'serve_T4_v', 'serve_T5_v']
+    assert service(at('serve_T2_v')).pick_stop('serving1', 'T4') == 'serve_T4'
+    assert service(at('serve_T5_v')).pick_stop('serving1', 'T3') == 'serve_T3'
+    assert service(at('serve_T3')).pick_stop('serving1', 'T4') == 'serve_T4'
     assert service(at('serve_T4_v')).pick_stop('serving1', 'T3') is None
     assert service(at('serve_T2_v')).pick_stop('serving1', 'T5') is None

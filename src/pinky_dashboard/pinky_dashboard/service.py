@@ -174,12 +174,15 @@ class Service:
 
     def stops_of(self, table):
         """This table's serving stops, the usual one first (serve_T3, then serve_T3_v). A table with a fixed stop
-        (cafe_layout use: alt — 2026-12-26: T2 · T5 back in, T3 · T4 side) has only that one."""
+        (cafe_layout use: alt — 2026-12-26: T2 · T5 back in, T3 · T4 side) has that one first and the other only
+        when the fixed one clashes with the other robot (사용자: 겹치면 한쪽이 가로 — T2 + T4: T4 가로, T3 + T5: T3 가로)."""
+        serves = (self.fleet.map['info'] if self.fleet.map else {}).get('serves', {})
+        stops = sorted((s for s, t in serves.items() if t == table), key=lambda s: (s != f'serve_{table}', s))
         fixed = (self.free or {}).get('fixed') or {}
         if table in fixed:
-            return [fixed[table]]
-        serves = (self.fleet.map['info'] if self.fleet.map else {}).get('serves', {})
-        return sorted((s for s, t in serves.items() if t == table), key=lambda s: (s != f'serve_{table}', s))
+            bad = set((self.free or {}).get('bad') or [])
+            return [fixed[table]] + [s for s in stops if s != fixed[table] and s not in bad]
+        return stops
 
     def busy_stops(self, rid):
         """(stops the other robots are at, going to or still leaving, their pickup spots, pickup spots they will
@@ -219,6 +222,8 @@ class Service:
             ok.append(stop)
         if not ok:
             return None
+        if table in ((F.get('fixed') or {})):            # its own stop whenever it is clear, else the 가로 one
+            return ok[0]
         # leave the other robot a way in (2026-12-25 사용자): of the clear stops, the one after which the fewest other
         # tables have no stop left. T1 가로 shuts both T2 stops, T1 세로 leaves T2 세로 -> T1 세로, and the other
         # robot can go to T2 at once instead of waiting ~70 s. Ties: the usual order (가로 first).
