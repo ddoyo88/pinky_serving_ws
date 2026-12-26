@@ -826,7 +826,9 @@ def service_free(a, data, nav, run, where, publish_route, hold):
         spin(0.1)
     me = where()
     pick = [n for n in F['pickups'] if n in poses]
-    home = min(pick, key=lambda n: math.hypot(me[0] - poses[n]['x'], me[1] - poses[n]['y'])) if me else pick[0]
+    # its own spot (pickup_1 = 서빙 1 파랑, pickup_2 = 서빙 2 노랑): from the dashboard (robots.yaml start_pose). Nearest at start
+    # only without one — it once took pickup_1 for good because a plain tour had parked 서빙 2 there (2026-12-26)
+    home = a.home if a.home in pick else (min(pick, key=lambda n: math.hypot(me[0] - poses[n]['x'], me[1] - poses[n]['y'])) if me else pick[0])
     print(f'  own pickup spot: {home}', flush=True)
     while rclpy.ok():
         if dist(poses[home]) > 0.05:
@@ -1046,6 +1048,8 @@ def main():
                     help='keep serving: wait in a pickup zone for a drink (tray/loaded {"table": ...}), go at once, wait at '
                          'the table until it is taken (tray/taken) or --pickup-wait s, U-turn back, again')
     ap.add_argument('--pickup-wait', type=float, default=60.0, help='service: max seconds at the table')
+    ap.add_argument('--home', default='', help='free service: this robot\'s own pickup spot (robots.yaml start_pose); '
+                    'empty = the nearest one at start')
     ap.add_argument('--wait-load', default='', help="order id: leave the moment tray/loaded says this order's drink is "
                                                      "on the tray (the arm, or the dashboard's 음료 올림)")
     ap.add_argument('--timeout', type=float, default=90.0, help='seconds per stop')
