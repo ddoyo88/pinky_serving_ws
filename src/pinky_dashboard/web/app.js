@@ -575,7 +575,7 @@ function renderService(s) {
       const deg = (a) => Math.round(a * 180 / Math.PI);
       q('loc').textContent = lo.marker == null ? 'robots.yaml에 marker 없음'
         : !lo.calibrated ? `마커 ${lo.marker}번 · 맞추기 전` + (lo.seen ? '' : ' · 안 보임')
-        : lo.seen ? `마커 ${lo.marker}번 (${lo.seen[0].toFixed(2)}, ${lo.seen[1].toFixed(2)}) ${deg(lo.seen[2])}° · 맞춤 ${lo.cal.n}개 · 오차 ${Math.round((lo.cal.err || 0) * 1000)} mm`
+        : lo.seen ? `마커 ${lo.marker}번 (${lo.seen[0].toFixed(2)}, ${lo.seen[1].toFixed(2)}) ${deg(lo.seen[2])}° · 맞춤 ${lo.cal.n}개` + (lo.off ? ` · Nav2와 ${Math.round(lo.off[0] * 100)} cm ${Math.round(lo.off[1])}°` : '')
         : `마커 ${lo.marker}번 안 보임`;
     }
     q('st').textContent = lbl; q('st').className = 'tag ' + cls;

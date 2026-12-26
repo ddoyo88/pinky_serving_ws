@@ -168,8 +168,12 @@ class Locator:
                 seen = [round(v, 3) for v in self.pose(rid)]
             except Exception:     # noqa: BLE001 — not seen / not calibrated
                 pass
+            mp = self.fleet.get(rid).map_pose()
+            off = None
+            if seen and mp and mp[3] == 'amcl':
+                off = [round(math.dist(seen[:2], mp[:2]), 3), round(math.degrees(wrap(seen[2] - mp[2])), 1)]
             out[rid] = {'marker': self.marker_id(rid), 'calibrated': bool(cal),
                         'cal': {k: cal[k] for k in ('z', 'dx', 'dy', 'dyaw', 'err', 'samples') if k in cal and k != 'samples'}
                         | ({'n': len(cal.get('samples') or [])} if cal else {}),
-                        'seen': seen, 'last': self.last.get(rid)}
+                        'seen': seen, 'off': off, 'last': self.last.get(rid)}
         return out
