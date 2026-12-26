@@ -30,6 +30,10 @@ def setup(context):
     # cafe_sim spawns every robot facing +x, so the dashboard passes yaw:=0 for a simulated robot
     yaw = float(cfg('yaw')) if cfg('yaw') else float(pose['yaw'])
     amcl['initial_pose'] = {'x': float(pose['x']), 'y': float(pose['y']), 'z': 0.0, 'yaw': yaw}
+    # three goal checkers -> the stock NavigateToPose BT (no goal_checker_id) is refused by controller_server;
+    # ours names general_goal_checker (dashboard 'go to' button, plain tour)
+    bt = params.setdefault('bt_navigator', {}).setdefault('ros__parameters', {})
+    bt.setdefault('default_nav_to_pose_bt_xml', str(PKG / 'behavior_trees' / 'navigate_to_pose.xml'))
     # one copy per domain so two robots never share a file
     out = Path.home() / '.cache' / 'pinky_serving_sim' / f"domain_{os.environ.get('ROS_DOMAIN_ID', '0')}"
     out.mkdir(parents=True, exist_ok=True)
