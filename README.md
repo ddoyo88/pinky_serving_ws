@@ -246,6 +246,29 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 5. **실행** 탭 → **실물로 시작** (bringup → Nav2 → 서빙 운영). 팔 · 트레이 센서가 각 로봇 domain에 `tray/loaded {"table": "T3"}` · `tray/taken`을 보내면 시뮬과 똑같이 움직임 (`service/state`의 `tables` = 그 로봇이 받을 수 있는 테이블).
 6. 음료 때문에 속도를 낮춰 둠(직진 0.12 m/s · 가속 0.3 m/s²) — 실제 컵을 올려 보고 `params/cafe_nav2_params.yaml`에서 맞춤.
 
+### 5-4. CafeOS 연동 (팀 공용 `cafe_interfaces`)
+팀 공용 통신 패키지 [cafeOS-robotics/cafe_interfaces](https://github.com/cafeOS-robotics/cafe_interfaces)를 서브모듈 `src/cafe_interfaces`로 받음(고치지 않음, 바꿀 점은 그 레포 이슈로). 핑키 담당 = 액션 `/cafe/serving/task`(`GO_PICKUP` · `DELIVER`) + 상태 `/cafe/serving/status`.
+
+```bash
+git submodule update --init src/cafe_interfaces          # 처음 받은 PC
+colcon build --symlink-install --packages-select cafe_interfaces cafe_common pinky_dashboard && source install/setup.bash
+# 1) 가짜만으로 확인 (주문이 DONE까지 가면 정상)
+ros2 launch cafe_common fake.launch.py
+ros2 run cafe_common fake_kiosk --ros-args -p menu:=RCP-COLDBREW -p options:=OPT-NO-ICE:1
+# 2) 핑키 담당 시험: 가짜 핑키를 끄고 cafe_bridge를 켬 (대시보드가 서빙 운영 중이어야 함, 로봇이 실제로 움직임)
+ros2 launch cafe_common fake.launch.py serving:=false
+ros2 run pinky_dashboard cafe_bridge --ros-args -p url:=http://localhost:8081    # 시뮬은 8080
+```
+
+| CafeOS 작업 | `cafe_bridge`가 하는 일 | 성공으로 답하는 때 | 실패 코드 |
+|---|---|---|---|
+| `GO_PICKUP` | 자기 픽업 자리에 서 있는(idle) 로봇 중 오래 쉰 쪽을 그 주문에 묶음. 서빙 운영이 꺼져 있으면 켜고 기다림 | 로봇이 픽업 자리에 서 있음 (결과 `detail` = `serving1 pickup_1`) | `NO_ROBOT`(300 s) · `DASHBOARD_NOT_FOUND` |
+| `DELIVER` | 묶인 로봇에 음료 올림(`loaded`, `TABLE-03` → `T3`) | 테이블 도착 + 받음(상부 카메라 · 버튼) 뒤 돌아가기 시작 | `NAV_FAILED` · `NOT_TAKEN`(60 s 안 가져감) · `DELIVER_TIMEOUT`(600 s) |
+
+- `cafe_bridge`는 **CafeOS와 같은 ROS_DOMAIN_ID**에서 켬. 로봇(37 · 38)과는 대시보드 HTTP로만 말해서 domain이 섞이지 않음.
+- 여러 명이 같은 네트워크에서 시험하면 섞이니 각자 다른 domain(예: `ROS_DOMAIN_ID=91 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`).
+- 실패하면 약속대로 `ERROR`가 되어 다음 작업을 받지 않음 → 로봇을 확인한 뒤 `cafe_bridge`를 다시 켬.
+
 ---
 
 ## 6. Troubleshooting & Key Issues

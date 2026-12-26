@@ -79,3 +79,17 @@ AMCL · 바퀴 미끄러짐이 시뮬보다 큼 — 실물 시험 필요.
 
 **결과.** 대시보드 `cup_watch.py`, 버튼 '받음'과 같은 길(`tray/taken`, by = 상부 카메라). 같은 픽셀 비교라 AMCL 위치가 몇 cm 틀려도
 보는 자리만 조금 밀림. 투명 컵이 흰 테이블 위에서 얼마나 보이는지가 기준값(250 px)을 정하는 열쇠 — 실물로 맞춤. 결과는 TC-38.
+
+## ADR-06 CafeOS 연동은 대시보드 앞에 다리 노드 하나 (2026-12-26)
+
+**상황.** 팀이 공용 통신 패키지 `cafe_interfaces` v0.2를 정함: 각자 내부는 자유, 서로 주고받을 때만 형식을 지킴. 핑키 몫은
+액션 `/cafe/serving/task` 하나(`GO_PICKUP` → 로봇팔 `LOAD` → `DELIVER`)와 상태 토픽. 그런데 우리는 로봇 2대가 각자 domain(37 · 38)에서
+돌고, 서빙 운영 · 자리 고르기 · 받음 판단은 대시보드(`Service`, `cup_watch`)에 있음.
+
+**결정.** `pinky_dashboard/cafe_bridge.py` — `cafe_common.TaskServerNode`를 상속한 노드 하나를 CafeOS domain에서 켜고,
+대시보드 HTTP API(`/api/state`, `/api/service`)로만 서빙 운영을 부림. `GO_PICKUP` = 픽업 자리에서 기다리는 로봇을 골라 주문에 묶음
+(번갈아 쓰기), `DELIVER` = 그 로봇에 `loaded` → `service/state`가 `returning` + `taken`이면 성공. 패키지는 서브모듈로만 받고 복사 · 수정하지 않음.
+
+**결과.** 대시보드 · serve_tour는 고치지 않음, 로봇 domain에 CafeOS 토픽이 섞이지 않음. 한계(팀 레포 이슈 후보): 액션 하나 · 상태 하나라
+두 대를 동시에 쓸 수 없음(BUSY면 `ROBOT_BUSY`), 픽업 위치 `LOC-HANDOFF-01` 하나(우리는 pickup_1 · pickup_2), 테이블 `TABLE-01`–`03`(우리는 6개).
+결과는 TC-39.

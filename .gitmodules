@@ -1,3 +1,6 @@
 [submodule "src/pinky_pro"]
 	path = src/pinky_pro
 	url = https://github.com/pinklab-art/pinky_pro.git
+[submodule "src/cafe_interfaces"]
+	path = src/cafe_interfaces
+	url = https://github.com/cafeOS-robotics/cafe_interfaces

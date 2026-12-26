@@ -17,6 +17,8 @@
   <exec_depend>nav2_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>pinky_serving_sim</exec_depend>
+  <exec_depend>cafe_common</exec_depend>
+  <exec_depend>cafe_interfaces</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-opencv</exec_depend>

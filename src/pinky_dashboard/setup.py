@@ -22,6 +22,7 @@ setup(
         'console_scripts': [
             'dashboard = pinky_dashboard.server:main',
             'overhead_calib = pinky_dashboard.overhead_calib:main',
+            'cafe_bridge = pinky_dashboard.cafe_bridge:main',
         ],
     },
 )
