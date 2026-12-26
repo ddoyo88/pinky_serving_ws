@@ -76,3 +76,57 @@ def test_not_blocked_when_the_other_is_far():
     n['serving1'].pose = (0.60, 0.45, 3.0)
     s.gate_tick({'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'at_table', 'zone': 'pickup_2'}})
     assert n['serving1'].hold == ''
+
+
+def near_service():
+    s, n = service()
+    s.fleet.map = {'info': {'poses': {**POSES, 'serve_T4_v': {'x': 1.115, 'y': 0.19}, 'serve_T5_v': {'x': 0.92, 'y': 0.342},
+                                      'pickup_1': {'x': 0.188, 'y': 0.38}, 'pickup_2': {'x': 0.188, 'y': 0.58}}}}
+    s.near_held = {}
+    return s, n
+
+
+def bumped():
+    """real robots 2026-12-26: serving1 left for T4 first, serving2 for T5 10 s later; serving1 at the top of the
+    T4 side lane, serving2 turning in front of T5 -> bumped"""
+    s, n = near_service()
+    n['serving1'].pose, n['serving2'].pose = (1.009, 0.599, -0.15), (0.886, 0.446, -1.861)
+    s.open = {'serving1': {'start': 1000.0}, 'serving2': {'start': 1010.0}}
+    robots = {'serving1': {'state': 'to_table', 'stop': 'serve_T4_v', 'zone': 'pickup_1'},
+              'serving2': {'state': 'to_table', 'stop': 'serve_T5_v', 'zone': 'pickup_2'}}
+    return s, n, robots
+
+
+def test_two_moving_robots_too_close_the_one_that_left_later_stops():
+    s, n, robots = bumped()
+    s.near_tick(robots)
+    assert n['serving2'].hold == 'near' and n['serving1'].hold == ''
+    n['serving1'].pose = (1.115, 0.19, -1.571)                            # serving1 went down the T4 lane
+    robots['serving1']['state'] = 'at_table'
+    s.near_tick(robots)
+    assert n['serving2'].hold == ''
+
+
+def test_the_one_that_left_first_has_priority_whoever_is_closer():
+    s, n, robots = bumped()
+    s.open = {'serving1': {'start': 1010.0}, 'serving2': {'start': 1000.0}}
+    s.near_tick(robots)
+    assert n['serving1'].hold == 'near' and n['serving2'].hold == ''
+
+
+def test_still_stuck_after_a_while_they_swap_once():
+    s, n, robots = bumped()
+    s.near_tick(robots)
+    s.near_held['serving2'] = (s.near_held['serving2'][0] - 20.0, False)  # 20 s later, still touching
+    s.near_tick(robots)
+    assert n['serving1'].hold == 'near' and n['serving2'].hold == ''
+    s.near_held['serving1'] = (s.near_held['serving1'][0] - 20.0, True)   # no swapping back and forth
+    s.near_tick(robots)
+    assert n['serving1'].hold == 'near'
+
+
+def test_far_apart_nobody_stops():
+    s, n = near_service()
+    n['serving1'].pose, n['serving2'].pose = (1.0, 0.6, 0.0), (0.5, 0.3, 0.0)
+    s.near_tick({'serving1': {'state': 'to_table', 'stop': 'serve_T4_v'}, 'serving2': {'state': 'returning', 'zone': 'pickup_2'}})
+    assert n['serving1'].hold == '' and n['serving2'].hold == ''

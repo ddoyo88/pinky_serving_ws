@@ -25,6 +25,10 @@ TICK = 0.5
 MOVE_AGAIN_S = 10.0     # do not repeat a move request sooner than this
 GATE_R = 0.45           # free driving: a robot within this of its own pickup front uses the pickup area (m)
 GATE_MAX_S = 120.0      # never hold a robot at the gate longer than this
+NEAR_HOLD_M = 0.10       # m: two moving robots' bodies closer than this -> the one that left later stops
+NEAR_FREE_M = 0.18       # m: ...and goes again when they are this far apart (or the other has parked)
+NEAR_SWAP_S = 15.0       # s: still this close after this long (the later one stands in the way) -> swap once
+NEAR_MAX_S = 60.0
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
 KEEP = 200              # trip records kept
@@ -137,6 +141,7 @@ class Service:
         self.gated = {}                 # robot -> since when the dashboard holds it at the pickup area
         self.gate_skip = set()          # held GATE_MAX_S already: not again until it has left the area
         self.gate_state = None          # the state the gate robot had when it took the area (one leg)
+        self.near_held = {}             # robot -> since when it is stopped because the other moving robot is right there
         self.lock = threading.Lock()
         self.file = os.path.join(getattr(fleet, 'data_dir', '.'), 'service_trips.jsonl')   # every finished trip
         self.history = self.load()
@@ -381,6 +386,7 @@ class Service:
                 self.fleet.get(rid).tray_loaded(table, by, stop)
         if self.free:
             self.gate_tick(robots)
+            self.near_tick(robots)
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
         if len(crossing) > 1 and time.time() - self.sent.get('deadlock', 0) > 30:
             self.sent['deadlock'] = time.time()        # loaded behind the dashboard's back (the real arm)
@@ -404,6 +410,64 @@ class Service:
         if not front or not pose:
             return None
         return ((pose[0] - front['x']) ** 2 + (pose[1] - front['y']) ** 2) ** 0.5
+
+    def goal_of(self, rid, st):
+        """map (x, y) the robot is driving to now: its table stop, or its pickup spot coming back"""
+        poses = (self.fleet.map['info'] if self.fleet.map else {}).get('poses', {})
+        p = poses.get(st.get('stop') if st.get('state') == 'to_table' else st.get('zone') or '')
+        return (p['x'], p['y']) if p else None
+
+    def near_tick(self, robots):
+        """Two robots both moving can meet where neither one's parked stop is in the way (real robots 2026-12-26:
+        serving1 at the top of the T4 side lane, serving2 turning in front of T5 to back in -> bumped; the stop
+        conflicts only cover one parked robot + one moving). When the bodies come within NEAR_HOLD_M, the one that
+        left later stops (traffic/hold 'near') and the one that left first goes on; if they are still that close
+        after NEAR_SWAP_S the stopped one is in the way, so they swap once."""
+        info = self.fleet.map['info'] if self.fleet.map else {}
+        fp = info.get('footprint') or FOOTPRINT
+        moving = [r for r, st in robots.items() if st.get('state') in ('to_table', 'returning')]
+        bodies = {r: self.fleet.get(r).map_pose() for r in robots}
+        gap = None
+        if len(moving) == 2 and all(bodies.get(r) for r in moving):
+            A, B = (placed(bodies[r], fp) for r in moving)
+            gap = min(min(point_poly_dist(p, B) for p in A), min(point_poly_dist(p, A) for p in B))
+        for rid in list(self.near_held):           # let go: apart again, parked, stopped serving, or too long
+            since = self.near_held[rid][0]
+            if gap is None or gap > NEAR_FREE_M or rid not in moving or time.time() - since > NEAR_MAX_S:
+                self.release_near(rid)
+        if gap is not None and gap < NEAR_HOLD_M and len(self.near_held) == 1:
+            (held, (since, swapped)), = self.near_held.items()
+            if not swapped and time.time() - since > NEAR_SWAP_S:      # the later one is in the first one's way
+                first = next(r for r in moving if r != held)
+                self.release_near(held)
+                self.hold_near(first, held, gap, swapped=True)
+            return
+        if gap is None or gap >= NEAR_HOLD_M or self.near_held:
+            return
+        first, later = sorted(moving, key=lambda r: self.leg_start(r, robots[r]))
+        self.hold_near(later, first, gap)
+
+    def leg_start(self, rid, st):
+        """when `rid` left for the leg it is on: the trip start (to_table) or when it left the table (returning)"""
+        trip = self.open.get(rid) or {}
+        t = trip.get('leave') if st.get('state') == 'returning' else trip.get('start')
+        return t or st.get('t') or time.time()
+
+    def release_near(self, rid):
+        self.near_held.pop(rid, None)
+        node = self.fleet.get(rid)
+        if node.hold == 'near':
+            node.set_hold('')
+
+    def hold_near(self, rid, other, gap, swapped=False):
+        node = self.fleet.get(rid)
+        if node.hold:                              # the pickup gate already holds it
+            return
+        self.near_held[rid] = (time.time(), swapped)
+        node.set_hold('near')
+        name = self.fleet.get(other).robot['name']
+        why = '길을 막고 있어 비켜 주게' if swapped else '먼저 출발했으니 먼저 지나가게'
+        node.note(f'서빙 운영: {name}와(과) {gap * 100:.0f} cm — {name}이(가) {why} 잠깐 멈춤', 'warn')
 
     def dock_blocker(self, rid, robots):
         """the other robot standing where `rid` has to turn in front of its own pickup spot, or None.
