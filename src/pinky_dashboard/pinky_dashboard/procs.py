@@ -3,7 +3,7 @@
 Every process runs in the robot's ROS_DOMAIN_ID, in its own process group, so stop
 reaches everything ros2 launch started: SIGINT (ros2 launch shuts down cleanly),
 then SIGTERM, then SIGKILL. Output goes to a ring buffer for the page and to
-<ws>/log/dashboard/<robot>_<item>.log.
+<ws>/log/dashboard_sim|dashboard_real/<robot>_<item>.log (sim and real dashboards can run together).
 """
 import collections
 import os
@@ -46,7 +46,7 @@ CATALOG = [
     {'id': 'rviz', 'name': 'RViz', 'kind': 'service',
      'desc': '이 로봇의 domain에서 Nav2 화면 (지도 · 경로 · 라이다).', 'options': []},
     {'id': 'serve_tour', 'name': '서빙 투어', 'kind': 'task',
-     'desc': '픽업존에서 출발 → 테이블 → U턴 출구 → 나온 쪽의 빈 픽업존으로 후진 주차 (팔이 음료를 싣는 동안 대기). 정지 오차 표를 남김. Nav2가 먼저 떠 있어야 함.',
+     'desc': '자유 주행 카페: 서빙 운영으로 돎 (자기 픽업존에서 대기 → 음료 올림 테이블 → 받음 · 60 s → 자기 픽업존). 정지 위치 목록은 예전 배치에서만. Nav2가 먼저 떠 있어야 함.',
      'options': [{'key': 'stops', 'label': '정지 위치 (비우면 전체)', 'type': 'text', 'default': '',
                   'placeholder': 'serve_T1 pickup serve_T2 pickup'}]},
 ]
@@ -154,6 +154,14 @@ class ProcessManager:
         opt = {o['key']: options.get(o['key'], o['default']) for o in ITEMS[item]['options']}
         if item == 'serve_tour':          # set by the dashboard itself (서빙 운영), not shown in the 실행 tab
             opt.update({k: options[k] for k in ('service', 'pickup_wait', 'load_first', 'wait_load') if k in options})
+            # free-driving cafe: the old fixed-order tour parks in any free pickup, waits for nothing and knows no gate /
+            # camera 받음 — on 2026-12-26 it put 서빙 1 into 서빙 2's spot and left 서빙 2 waiting mid-floor.
+            # The 실행 tab's 서빙 투어 therefore runs 서빙 운영 here; a stop list is refused.
+            svc = getattr(self.fleet, 'service', None)
+            if svc is not None and svc.free and not opt.get('service'):
+                if str(opt.get('stops') or '').strip():
+                    raise RuntimeError('자유 주행 카페에서는 정해진 순서 투어를 쓰지 않습니다 — 서빙 운영(음료 올림으로 테이블 지정)을 쓰세요')
+                opt['service'] = True
         sim_mode = getattr(self.fleet, 'sim_mode', False)
         if item == 'sim' and not sim_mode and any(r.robot.get('sim_domain_id', r.robot['domain_id']) != r.robot['domain_id']
                                                   for r in self.fleet.nodes.values()):
@@ -259,7 +267,9 @@ class ProcessManager:
             self.check(robot_id, item)
             cmd, env = self.build(robot_id, item, options or {})
             owner = key(robot_id, item)[0]
-            log_path = os.path.join(self.ws, 'log', 'dashboard', f'{owner}_{item}.log')
+            # sim (8080) and real (8081) dashboards run side by side: separate folders, or one robot's log mixes both
+            sub = 'dashboard_sim' if getattr(self.fleet, 'sim_mode', False) else 'dashboard_real'
+            log_path = os.path.join(self.ws, 'log', sub, f'{owner}_{item}.log')
             proc = Proc(owner, item, cmd, env, log_path)
             self.procs[(owner, item)] = proc
         for node in self.affected(robot_id, item):
