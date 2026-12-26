@@ -94,6 +94,7 @@ class OverheadCamera:
         self.fourcc = str(cfg.get('fourcc', 'MJPG'))[:4]      # MJPG (webcams) / YUYV (RealSense colour)
         self.pose = cfg.get('pose')                            # camera pose over the floor (overhead_calib), or None
         self.layout = None                                     # () -> cafe map info (tables, zones), set by the server
+        self.overlays = None                                   # () -> [(polygon px, BGR)] (cup_watch), drawn with the layout
         self.lock = threading.Lock()
         self.frame, self.seq = None, 0
         self.state, self.error = 'off', ''
@@ -192,6 +193,10 @@ class OverheadCamera:
                 self.draw_layout(img, k)
             except Exception as error:         # a bad pose / layout: show it, keep the stream
                 self.error = f'배치 자리 표시: {error}'
+        if layout and self.overlays:
+            import numpy as np
+            for poly, bgr in self.overlays():
+                cv2.polylines(img, [(np.asarray(poly) * k).astype(np.int32)], True, bgr, 2, cv2.LINE_AA)
         if markers and self.markers and time.time() - self.marker_t < 1.0:
             self.draw(img, k)
         ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])

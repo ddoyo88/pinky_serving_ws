@@ -30,6 +30,7 @@ from . import cafe_map
 from .service import Service
 from .startup import Startup
 from .overhead import OverheadCameras
+from .cup_watch import CupWatch
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
@@ -75,6 +76,9 @@ class Fleet:
         # the real one (8080 + 8081, 2026-12-26) took turns with it and both streams kept dropping -> off in --sim
         self.overhead = OverheadCameras(pathlib.Path(ws_dir) / 'config' / ('overhead_cameras.yaml' if overhead else '-'),
                                         layout=lambda: self.map['info'] if self.map else None)
+        # 받음 by the ceiling camera (cup from the tray onto the table, 2026-12-26): the first camera with a pose
+        cam = next((c for c in self.overhead.cams.values() if c.pose), None)
+        self.cups = CupWatch(self, cam) if cam else None
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -121,6 +125,7 @@ class Fleet:
         fleet['service'] = self.service.state()
         fleet['startup'] = self.startup.snapshot()
         fleet['overhead'] = self.overhead.state()
+        fleet['cups'] = self.cups.state() if self.cups else {}
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -286,6 +291,8 @@ class Fleet:
 
     def shutdown(self):
         self.overhead.stop()
+        if self.cups:
+            self.cups.stop()
         n = self.procs.stop_all(wait=True)      # processes the dashboard started go down with it
         if n:
             print(f'[pinky_dashboard] {n}개 프로세스 정지')
