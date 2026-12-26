@@ -249,6 +249,10 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 
 ## 6. Troubleshooting & Key Issues
 
+- **실물 서빙 2가 Nav2 목표마다 거절 (2026-12-26):** `FollowPath called with goal_checker name  in parameter 'current_goal_checker'`
+  → 도착 판정이 3개라 기본 NavigateToPose BT(FollowPath에 이름 없음)가 늘 실패 (대시보드 '이동' 버튼 · 기본 투어).
+  `behavior_trees/navigate_to_pose.xml`(general_goal_checker 지정)을 `cafe_nav.launch.py`가 기본 BT로 넣음.
+  한 버튼 시작은 두 대를 다 기다리므로 서빙 1이 꺼져 있으면 'odom 90 s 안에 안 옴: 서빙 1'로 멈춤 — 한 대만은 실행 탭에서 따로 켬.
 - **자유 주행 경우의 수 (2026-12-22, 진행 중):** 찾아서 고친 것
   - Nav2 도착 판정이 여러 개면 FollowPath에 `goal_checker_id`를 꼭 줘야 함(빈 이름은 전부 거절) → serve_tour 모든 호출에 이름 지정.
   - 곧은 구간 끝에 각도 오차 14°까지 '도착' → 비뚤게 선 채 회전하다 트레이 모서리가 옆 픽업존 로봇에 닿아 충돌 감시가 멈춤
