@@ -245,6 +245,16 @@ class OverheadCamera:
             x0, y0, x1, y1 = z['rect']
             p = self.project([((x0 + x1) / 2, (y0 + y1) / 2)], k)[0]
             self.text(img, names.get(z['name'], z['name']), p, (255, 255, 255))
+        for f in info.get('furniture', []):            # chairs (generate): seat box to seat height, back to 0.15 m
+            if f.get('kind') not in ('seat', 'back'):
+                continue
+            x0, y0, x1, y1 = f['rect']
+            zt = 0.075 if f['kind'] == 'seat' else 0.15
+            sq = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            base, top = self.project(sq, k), self.project([(a, b, zt) for a, b in sq], k)
+            col = (255, 200, 0) if f['kind'] == 'seat' else (255, 140, 0)
+            cv2.polylines(img, [base], True, col, 2, cv2.LINE_AA)
+            cv2.polylines(img, [top], True, col, 1, cv2.LINE_AA)
         h = 0.15
         for t in info.get('tables', []):
             x, y, w, d = t['x'], t['y'], t['w'], t['h']

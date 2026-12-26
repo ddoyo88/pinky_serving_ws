@@ -93,16 +93,18 @@ def load(path=LAYOUT):
             cw_, cd_ = map(mm, ch['size'][:2])
             top = mm(ch['size'][2])                   # 등받이 꼭대기 높이
             cg = mm(t.get('chair_gap', ch.get('gap', 0)))  # 테이블별 chair_gap (mm) 이 있으면 그것
+            gaps = t.get('chair_gaps')               # 의자마다 간격 [의자 0, 의자 1] (mm, 실측 2026-12-26)
             sh, st = mm(ch.get('seat_height', 75)), mm(ch.get('seat_thickness', 10))
             lg, bk = mm(ch.get('leg', 10)), mm(ch.get('back', 10))
             sides = {'x': ((0, -1), (1, 1)), 'y': ((0, -1), (1, 1)), 'up': ((0, 1),), 'down': ((0, -1),),
                      'west': ((0, -1),), 'east': ((0, 1),)}[t['chairs']]
             for k, d in sides:                        # up / down / west / east: 1인 테이블, 의자 하나
                 along_x = t['chairs'] in ('x', 'west', 'east')
+                g = mm(gaps[k]) if gaps else cg
                 if along_x:
-                    px, py = cx + d * (tx / 2 + cg + cw_ / 2), cy
+                    px, py = cx + d * (tx / 2 + g + cw_ / 2), cy
                 else:
-                    px, py = cx, cy + d * (ty / 2 + cg + cd_ / 2)
+                    px, py = cx, cy + d * (ty / 2 + g + cd_ / 2)
                 n = f'{name}_chair{k}'
                 b.append(Box(f'{n}_seat', (px, py, sh - st / 2), (cw_, cd_, st), CHAIR))
                 for i, (lx, ly) in enumerate(((-1, -1), (-1, 1), (1, -1), (1, 1))):

@@ -17,6 +17,7 @@ furniture:
   table: {size: [150, 150, 150]}            # 15 cm 정육면체, 막힌 박스 (라이다가 보도록 옆면 막기)
   # 의자 (2026-12-22): 좌판(엉덩이) 7 × 7, 등받이 꼭대기 높이 15 (size 셋째 값), 다리 4개, 테이블마다 2개 — 테이블 옆면에
   # 붙이고 등받이는 바깥쪽. seat_height · 두께 · 다리 · 등받이 두께는 가정값 (실측 오면 고침)
+  # chair_gaps (테이블마다 [의자 0 = 왼쪽/아래, 의자 1 = 오른쪽/위], mm): 실제 의자를 상부 카메라로 잰 간격 (2026-12-26, ±10 mm)
   chair: {size: [70, 70, 150], gap: 0, seat_height: 75, seat_thickness: 10, leg: 8, back: 8}
 
 # 자유 주행 (2026-12-22 사용자 지정): 정해진 고리 · 양보존 없음. Nav2가 길을 찾고 두 로봇이 서로를 장애물로 보고 피해 감.
@@ -33,12 +34,12 @@ furniture:
 # 2026-12-26 검토(사용자): T5 ↔ T6 번호 바꿈(이제 아래 왼쪽 = T6, 아래 오른쪽 = T5), 바꾼 뒤 T1 · T6을 왼쪽으로 95 mm (690 → 595). 이어서 의자끼리 50 mm: T2 · T5 x 1020 → 935, T3 y 640 → 650 · T4 320 → 310.
 # 2026-12-26 실측(사용자: 이 자리로 고정): 상부 카메라(위치 다시 맞춤, 오차 1.8 mm)로 테이블 윗면 윤곽을 맞춰 잼 → 가운데 좌표, ±5 mm. 이전: git HEAD.
 tables:
-  T1: {center: [538, 879], serve: down, dock: side, face: west, enter: forward, turn: [985, 615], side_in: 150, chairs: x, alt: {serve: down}}
-  T2: {center: [939, 883], serve: down, dock: side, face: west, enter: back, turn: [580, 615], side_in: 70, chairs: x, alt: {serve: down}, use: alt}
-  T3: {center: [1294, 683], serve: west, turn: [800, 615], chairs: y, alt: {serve: west, dock: side, face: north, turn: [1020, 350], side_in: 150}, use: alt}
-  T4: {center: [1285, 304], serve: west, turn: [800, 345], chairs: y, alt: {serve: west, dock: side, face: south, turn: [1020, 610], side_in: 150}, use: alt}
-  T5: {center: [920, 94], serve: up, dock: side, face: west, enter: back, turn: [580, 345], side_in: 70, chairs: x, alt: {serve: up}, use: alt}
-  T6: {center: [539, 94], serve: up, dock: side, face: west, enter: forward, turn: [985, 345], side_in: 150, chairs: x, alt: {serve: up}}
+  T1: {center: [538, 879], serve: down, dock: side, face: west, enter: forward, turn: [985, 615], side_in: 150, chairs: x, chair_gaps: [5, 20], alt: {serve: down}}
+  T2: {center: [939, 883], serve: down, dock: side, face: west, enter: back, turn: [580, 615], side_in: 70, chairs: x, chair_gaps: [10, 20], alt: {serve: down}, use: alt}
+  T3: {center: [1294, 683], serve: west, turn: [800, 615], chairs: y, chair_gaps: [25, 25], alt: {serve: west, dock: side, face: north, turn: [1020, 350], side_in: 150}, use: alt}
+  T4: {center: [1285, 304], serve: west, turn: [800, 345], chairs: y, chair_gaps: [5, 5], alt: {serve: west, dock: side, face: south, turn: [1020, 610], side_in: 150}, use: alt}
+  T5: {center: [920, 94], serve: up, dock: side, face: west, enter: back, turn: [580, 345], side_in: 70, chairs: x, chair_gaps: [0, 35], alt: {serve: up}, use: alt}
+  T6: {center: [539, 94], serve: up, dock: side, face: west, enter: forward, turn: [985, 345], side_in: 150, chairs: x, chair_gaps: [10, 15], alt: {serve: up}}
 
 loop:
   mode: free

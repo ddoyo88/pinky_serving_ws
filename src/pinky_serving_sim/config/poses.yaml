@@ -173,30 +173,30 @@ furniture:
 - name: T1_chair0_seat
   kind: seat
   rect:
-  - 0.393
+  - 0.388
   - 0.844
-  - 0.463
+  - 0.458
   - 0.914
 - name: T1_chair0_back
   kind: back
   rect:
-  - 0.393
+  - 0.388
   - 0.844
-  - 0.401
+  - 0.396
   - 0.914
 - name: T1_chair1_seat
   kind: seat
   rect:
-  - 0.613
+  - 0.633
   - 0.844
-  - 0.683
+  - 0.703
   - 0.914
 - name: T1_chair1_back
   kind: back
   rect:
-  - 0.675
+  - 0.695
   - 0.844
-  - 0.683
+  - 0.703
   - 0.914
 - name: T2_table
   kind: table
@@ -208,30 +208,30 @@ furniture:
 - name: T2_chair0_seat
   kind: seat
   rect:
-  - 0.794
+  - 0.784
   - 0.848
-  - 0.864
+  - 0.854
   - 0.918
 - name: T2_chair0_back
   kind: back
   rect:
-  - 0.794
+  - 0.784
   - 0.848
-  - 0.802
+  - 0.792
   - 0.918
 - name: T2_chair1_seat
   kind: seat
   rect:
-  - 1.014
+  - 1.034
   - 0.848
-  - 1.084
+  - 1.104
   - 0.918
 - name: T2_chair1_back
   kind: back
   rect:
-  - 1.076
+  - 1.096
   - 0.848
-  - 1.084
+  - 1.104
   - 0.918
 - name: T3_table
   kind: table
@@ -244,30 +244,30 @@ furniture:
   kind: seat
   rect:
   - 1.259
-  - 0.538
+  - 0.513
   - 1.329
-  - 0.608
+  - 0.583
 - name: T3_chair0_back
   kind: back
   rect:
   - 1.259
-  - 0.538
+  - 0.513
   - 1.329
-  - 0.546
+  - 0.521
 - name: T3_chair1_seat
   kind: seat
   rect:
   - 1.259
-  - 0.758
+  - 0.783
   - 1.329
-  - 0.828
+  - 0.853
 - name: T3_chair1_back
   kind: back
   rect:
   - 1.259
-  - 0.82
+  - 0.845
   - 1.329
-  - 0.828
+  - 0.853
 - name: T4_table
   kind: table
   rect:
@@ -279,30 +279,30 @@ furniture:
   kind: seat
   rect:
   - 1.25
-  - 0.159
+  - 0.154
   - 1.32
-  - 0.229
+  - 0.224
 - name: T4_chair0_back
   kind: back
   rect:
   - 1.25
-  - 0.159
+  - 0.154
   - 1.32
-  - 0.167
+  - 0.162
 - name: T4_chair1_seat
   kind: seat
   rect:
   - 1.25
-  - 0.379
+  - 0.384
   - 1.32
-  - 0.449
+  - 0.454
 - name: T4_chair1_back
   kind: back
   rect:
   - 1.25
-  - 0.441
+  - 0.446
   - 1.32
-  - 0.449
+  - 0.454
 - name: T5_table
   kind: table
   rect:
@@ -327,16 +327,16 @@ furniture:
 - name: T5_chair1_seat
   kind: seat
   rect:
-  - 0.995
+  - 1.03
   - 0.059
-  - 1.065
+  - 1.1
   - 0.129
 - name: T5_chair1_back
   kind: back
   rect:
-  - 1.057
+  - 1.092
   - 0.059
-  - 1.065
+  - 1.1
   - 0.129
 - name: T6_table
   kind: table
@@ -348,30 +348,30 @@ furniture:
 - name: T6_chair0_seat
   kind: seat
   rect:
-  - 0.394
+  - 0.384
   - 0.059
-  - 0.464
+  - 0.454
   - 0.129
 - name: T6_chair0_back
   kind: back
   rect:
-  - 0.394
+  - 0.384
   - 0.059
-  - 0.402
+  - 0.392
   - 0.129
 - name: T6_chair1_seat
   kind: seat
   rect:
-  - 0.614
+  - 0.629
   - 0.059
-  - 0.684
+  - 0.699
   - 0.129
 - name: T6_chair1_back
   kind: back
   rect:
-  - 0.676
+  - 0.691
   - 0.059
-  - 0.684
+  - 0.699
   - 0.129
 free:
   pickups:
