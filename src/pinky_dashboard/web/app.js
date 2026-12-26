@@ -556,7 +556,7 @@ function renderService(s) {
     $('svc-robots').innerHTML = s.robots.map((r) => `<div class="svc-robot" style="--c:${r.color}" id="svc-${r.id}">
       <div class="row"><b style="color:${r.color}">${esc(r.name)}</b> <span class="tag" data-c="st"></span> <span class="muted small" data-c="where"></span>
         <span style="margin-left:auto"></span><button class="ghost tiny" data-sstart="${r.id}">시작</button><button class="ghost tiny" data-sstop="${r.id}">정지</button></div>
-      <div class="svc-sim" data-c="sim"><span class="muted small">시뮬 · 음료 올림 →</span>
+      <div class="svc-sim" data-c="sim"><span class="muted small">${v.free ? '음료 올림 →' : '시뮬 · 음료 올림 →'}</span>
         ${v.tables.map((t) => `<button class="primary tiny" data-sload="${r.id}" data-table="${t}">${t}</button>`).join('')}
         <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div>
       <div class="row" data-c="fail" hidden><span class="muted small">실패 — 스스로 복구해 다시 시도 중</span>
@@ -576,7 +576,7 @@ function renderService(s) {
     if (st.note) where += ` · ${st.note}`;
     q('where').textContent = where;
     const sim = r.topics.ground_truth && r.topics.ground_truth.age !== null && r.topics.ground_truth.age < 1.5;
-    q('sim').hidden = !sim;
+    q('sim').hidden = !sim && !v.free;          // free cafe: real robots too (one drink each, no arm yet — 2026-12-26)
     el.querySelectorAll('[data-sload]').forEach((b) => {
       b.disabled = st.state !== 'idle';
       const cross = !!st.zone && !((v.own || {})[st.zone] || []).includes(b.dataset.table);
@@ -644,7 +644,7 @@ function renderCommand(s) {
       <div class="tables">${tableNames().map((t) => `<button data-ctable="${r.id}|${t}">${t}<span class="ord"></span></button>`).join('')}</div>
       <div class="order" data-c="order"></div>
       <div class="row">
-        <span class="muted small">끝나면 픽업존 (나온 쪽 빈 곳)</span>
+        <span class="muted small">${s.fleet.service && s.fleet.service.free ? '끝나면 자기 픽업존' : '끝나면 픽업존 (나온 쪽 빈 곳)'}</span>
         <button class="ghost" data-cclear="${r.id}">선택 지우기</button>
         <button class="primary" data-cserve="${r.id}">서빙 시작</button>
         <button data-ctourstop="${r.id}">투어 정지</button></div>
@@ -681,12 +681,24 @@ function renderCommand(s) {
       b.querySelector('.ord').textContent = i >= 0 ? i + 1 : '';
     });
     const names = { pickup: '픽업존' };
-    q('order').textContent = sel.length ? cmdStops(r).map((x) => names[x] || x.replace('serve_', '')).join(' → ') : '테이블을 누른 순서대로 들릅니다';
     const tour = r.procs.serve_tour;
     const running = tour && (tour.state === 'running' || tour.state === 'stopping');
-    card.querySelector('[data-cserve]').disabled = running || !sel.length;
-    card.querySelector('[data-ctourstop]').disabled = !running;
-    q('tour').textContent = tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}${tour.last ? ' · ' + tour.last : ''}` : '서빙 투어 없음';
+    const v = s.fleet.service || {};
+    if (v.free) {                                // one drink: table -> 받음 (camera / button) or 60 s -> own pickup spot
+      const st = (v.robots || {})[r.id] || {};
+      q('order').textContent = sel.length ? `${sel[0]} 음료 → 받으면(상부 카메라 · 버튼) 또는 60 s 뒤 자기 픽업존` : '테이블 하나를 고르세요 (한 대에 음료 하나)';
+      card.querySelector('[data-cserve]').disabled = !sel.length || (st.state && st.state !== 'idle');
+      card.querySelector('[data-ctourstop]').disabled = !st.running;
+      card.querySelector('[data-ctourstop]').textContent = '운영 정지';
+      const [lbl] = st.state ? (SVC_STATE[st.state] || [st.state]) : [st.running ? '시작 중' : '꺼짐'];
+      q('tour').textContent = `서빙 운영 ${lbl}${st.table ? ' · ' + st.table : ''}${st.note ? ' · ' + st.note : ''}`;
+    } else {
+      q('order').textContent = sel.length ? cmdStops(r).map((x) => names[x] || x.replace('serve_', '')).join(' → ') : '테이블을 누른 순서대로 들릅니다';
+      card.querySelector('[data-cserve]').disabled = running || !sel.length;
+      card.querySelector('[data-ctourstop]').disabled = !running;
+      card.querySelector('[data-ctourstop]').textContent = '투어 정지';
+      q('tour').textContent = tour ? `서빙 투어 ${ST_LABEL[tour.state] || tour.state}${tour.last ? ' · ' + tour.last : ''}` : '서빙 투어 없음';
+    }
     q('cmdvel').textContent = `명령 ${fmt(r.monitor.cmd[0], 2)} m/s · ${fmt(r.monitor.cmd[1], 2)} rad/s`;
   });
 }
@@ -698,11 +710,23 @@ $('cmd-robots').addEventListener('change', (e) => {
 $('cmd-robots').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
+  const free = S && S.fleet.service && S.fleet.service.free;
   if (d.ctable) {
     const [rid, t] = d.ctable.split('|');
     const sel = cmdSel[rid] = cmdSel[rid] || [];
     const i = sel.indexOf(t);
-    if (i >= 0) sel.splice(i, 1); else sel.push(t);
+    if (free) cmdSel[rid] = i >= 0 ? [] : [t];   // free cafe: one drink per robot -> one table
+    else if (i >= 0) sel.splice(i, 1); else sel.push(t);
+  }
+  if (d.cserve && free) {                        // 서빙 운영: start it if needed, then put the drink on (음료 올림)
+    const rid = d.cserve, table = (cmdSel[rid] || [])[0];
+    act(b, () => serveOne(rid, table), `${robotName(rid)} → ${table} 출발`).then((res) => { if (res) cmdSel[rid] = []; });
+    if (S) renderCommand(S);
+    return;
+  }
+  if (d.ctourstop && free) {
+    act(b, () => api('/api/service', { action: 'stop', robot: d.ctourstop }), `${robotName(d.ctourstop)} 서빙 운영 정지`);
+    return;
   }
   if (d.cclear) cmdSel[d.cclear] = [];
   if (d.cserve) {
@@ -721,6 +745,17 @@ $('cmd-robots').addEventListener('click', (e) => {
   if (d.tpstop) { teleopEnd(); api('/api/teleop', { robot: d.tpstop, linear: 0, angular: 0 }).catch(() => {}); }
   if (S) renderCommand(S);
 });
+// free cafe: one table -> 서빙 운영 (starts it when off and waits until the robot is idle in its pickup spot)
+async function serveOne(rid, table) {
+  const st = () => (S.fleet.service.robots[rid] || {});
+  if (!st().running) {
+    await api('/api/service', { action: 'start', robot: rid });
+    const end = Date.now() + 60000;
+    while (Date.now() < end && st().state !== 'idle') await new Promise((r) => setTimeout(r, 500));
+  }
+  if (st().state !== 'idle') throw new Error(`${robotName(rid)}: 픽업존에서 기다리는 중이 아닙니다 (${st().state || '서빙 운영 꺼짐'})`);
+  return api('/api/service', { action: 'loaded', robot: rid, table });
+}
 // 수동 조종: repeat the command while the button is held (the server stops the robot 0.4 s after the last one)
 let tpHeld = null;               // { btn, rid, timer }
 function teleopSend(rid, lin, ang) {
