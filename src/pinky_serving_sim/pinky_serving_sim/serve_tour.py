@@ -209,8 +209,8 @@ def service(a, poses, data, nav, go, exit_leg, pick_pickup, park, leave_pickup, 
             continue
         publish_route([])                                 # standing: the dashboard treats it as an obstacle now
         arrived = time.time()
-        deadline = arrived + a.pickup_wait
-        say('at_table', table=table, until=deadline)
+        deadline = arrived + a.pickup_wait if a.pickup_wait > 0 else math.inf
+        say('at_table', table=table, until=deadline if deadline < math.inf else None)
         new('tray/taken')                                 # only a pickup after arriving counts
         taken = False
         while time.time() < deadline:
@@ -412,8 +412,8 @@ def service_ring(a, data, nav, follow, run, where, ring_cmd, publish_route):
                 say('failed', dir=d, table=table, note='could not reach the table')
                 continue
             arrived = time.time()
-            deadline = arrived + a.pickup_wait
-            say('at_table', dir=d, table=table, until=deadline)
+            deadline = arrived + a.pickup_wait if a.pickup_wait > 0 else math.inf
+            say('at_table', dir=d, table=table, until=deadline if deadline < math.inf else None)
             new('tray/taken')
             taken = False
             while time.time() < deadline:
@@ -865,8 +865,8 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             recover('to ' + table)
             continue
         arrived = time.time()
-        deadline = arrived + a.pickup_wait
-        say('at_table', table=table, stop=stop, until=deadline)
+        deadline = arrived + a.pickup_wait if a.pickup_wait > 0 else math.inf
+        say('at_table', table=table, stop=stop, until=deadline if deadline < math.inf else None)
         new('tray/taken')
         taken = False
         while time.time() < deadline:
@@ -1004,8 +1004,8 @@ def service_oneway(a, data, nav, follow, where, free_wait, publish_route):
                 say('failed', table=table, note='could not reach the table')
                 continue
             arrived = time.time()
-            deadline = arrived + a.pickup_wait
-            say('at_table', table=table, until=deadline)
+            deadline = arrived + a.pickup_wait if a.pickup_wait > 0 else math.inf
+            say('at_table', table=table, until=deadline if deadline < math.inf else None)
             new('tray/taken')                             # only a pickup after arriving counts
             taken = False
             while time.time() < deadline:
@@ -1052,7 +1052,8 @@ def main():
     ap.add_argument('--service', action='store_true',
                     help='keep serving: wait in a pickup zone for a drink (tray/loaded {"table": ...}), go at once, wait at '
                          'the table until it is taken (tray/taken) or --pickup-wait s, U-turn back, again')
-    ap.add_argument('--pickup-wait', type=float, default=60.0, help='service: max seconds at the table')
+    ap.add_argument('--pickup-wait', type=float, default=0.0,
+                    help='service: max seconds at the table (0 = until the drink is taken, 2026-12-26)')
     ap.add_argument('--home', default='', help='free service: this robot\'s own pickup spot (robots.yaml start_pose); '
                     'empty = the nearest one at start')
     ap.add_argument('--wait-load', default='', help="order id: leave the moment tray/loaded says this order's drink is "

@@ -218,7 +218,7 @@ class ProcessManager:
                 cmd += ['--load-first', str(float(opt['load_first']))]
             if opt.get('service'):                    # 서빙 운영: drinks decide where it goes (tray/loaded)
                 cmd = ['ros2', 'run', 'pinky_serving_sim', 'serve_tour', '--service',
-                       '--pickup-wait', str(float(opt.get('pickup_wait') or 60))]
+                       '--pickup-wait', str(float(opt.get('pickup_wait') or 0))]
                 if str(robot.get('start_pose', '')).startswith('pickup_'):   # its own pickup spot (colour), wherever it stands now
                     cmd += ['--home', robot['start_pose']]
                 stops = []

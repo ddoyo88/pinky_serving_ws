@@ -274,7 +274,7 @@ class Fleet:
         a, rid = b.get('action'), b.get('robot')
         rids = [rid] if rid else list(self.order)
         if a == 'start':
-            return [self.service.start(r, float(b.get('pickup_wait') or 60)) for r in rids
+            return [self.service.start(r, float(b.get('pickup_wait') or 0)) for r in rids
                     if not self.procs.running(r, 'serve_tour')]
         if a == 'stop':
             return [self.service.stop(r) for r in rids if self.procs.running(r, 'serve_tour')]
@@ -286,7 +286,7 @@ class Fleet:
             return self.service.retry(rid)
         if a == 'home':
             todo = rids if rid else [r for r in rids if self.service.state_of(r).get('state') != 'idle']   # both: skip the one waiting
-            return [self.service.home(r, float(b.get('pickup_wait') or 60), delay=10.0 * i) for i, r in enumerate(todo)]
+            return [self.service.home(r, float(b.get('pickup_wait') or 0), delay=10.0 * i) for i, r in enumerate(todo)]
         if a == 'clear':
             return self.service.clear()
         if a == 'reset_stats':

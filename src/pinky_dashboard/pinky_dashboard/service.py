@@ -1,7 +1,7 @@
 """서빙 운영 (drink-triggered service) for the two serving robots.
 
 Each robot runs `serve_tour --service` and decides for itself: the one whose tray gets a drink leaves at once
-for that drink's table (no dispatcher), waits there until the drink is taken (at most 60 s), U-turns and backs
+for that drink's table (no dispatcher), waits there until the drink is taken (no time limit since 2026-12-26: --pickup-wait 0), U-turns and backs
 into the pickup zone on the side it comes out on.
 
 Topics on each robot's domain (JSON strings, latched):
@@ -230,14 +230,14 @@ class Service:
         self.stamp = stamp or 0
 
     # ------------------------------------------------------------------ API
-    def start(self, rid, pickup_wait=60):
+    def start(self, rid, pickup_wait=0):
         """serve_tour --service on this robot (it must be parked in a pickup zone, Nav2 up)."""
         return self.fleet.procs.start(rid, 'serve_tour', {'service': True, 'pickup_wait': pickup_wait})
 
     def stop(self, rid):
         return self.fleet.procs.stop(rid, 'serve_tour')
 
-    def home(self, rid, pickup_wait=60, delay=0.0):
+    def home(self, rid, pickup_wait=0, delay=0.0):
         """픽업존으로: send the robot to its own pickup spot (put down somewhere else, or after stopping). serve_tour
         --service drives home first when it starts, so this (re)starts it. Not while it carries a drink."""
         node = self.fleet.get(rid)
