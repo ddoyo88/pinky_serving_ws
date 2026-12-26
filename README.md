@@ -241,7 +241,7 @@ pinky_bringup은 시작할 때만 파라미터를 읽으므로 저장 뒤 bringu
 ### 5-3. Real robot (두 대 실물)
 1. **로봇마다 domain 나누기**: 서빙 1(pinky1, 파랑) 라즈베리파이 `export ROS_DOMAIN_ID=37`, 서빙 2(raspi, 노랑) `export ROS_DOMAIN_ID=38` (+ 위의 CycloneDDS 설정, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
 2. **대시보드가 bringup을 켜게 하려면** `config/robots.yaml`의 `ssh:`에 `pinky@<로봇 IP>`를 넣고(지금 .102 · .104, 대시보드가 ssh로 ROS 환경 · CycloneDDS · domain을 직접 설정해 `bringup_robot.launch.xml`을 켬) PC에서 `ssh-copy-id pinky@<로봇 IP>` (비밀번호 없이 키로 접속돼야 함). 비워 두면 실행 탭이 로봇에서 칠 명령만 보여 줌.
-3. **캘리브레이션 탭**(로봇마다): 오도메트리(직진 1 m 줄자 실측 → `wheel_radius`, 720° 회전 → `wheel_separation`) · 카메라(8×6 체커보드 25 mm) · IMU. 결과는 `calibration/<로봇>/pinky_calibration.yaml` — bringup을 저장된 값으로 다시 켬.
+3. **캘리브레이션 탭**(로봇마다): 오도메트리(직진 1 m 줄자 실측 → `wheel_radius`, 720° 회전 → `wheel_separation`) · 카메라(8×6 체커보드 25 mm) · IMU. 결과는 `calibration/<로봇>/pinky_calibration.yaml` — bringup을 저장된 값으로 다시 켬. 지금 두 대 값 = **축구 프로젝트 때 잰 바퀴 값**(같은 로봇, 반지름 0.027672 · 간격 0.098113 m, 6번씩 반복, 기본값보다 +2.5 % · +2.1 %).
 4. **지도**: 실물 카페를 만든 뒤 SLAM(로봇 domain에서 `ros2 launch pinky_navigation map_building.launch.xml`)으로 지도를 만들고 픽업존 · 서빙 위치를 실측해 `cafe_layout.yaml`에 맞춤 (`generate`). 그 전에는 시뮬 지도(`maps/cafe.yaml`)로 시험.
 5. **실행** 탭 → **실물로 시작** (bringup → Nav2 → 서빙 운영). 팔 · 트레이 센서가 각 로봇 domain에 `tray/loaded {"table": "T3"}` · `tray/taken`을 보내면 시뮬과 똑같이 움직임 (`service/state`의 `tables` = 그 로봇이 받을 수 있는 테이블).
 6. 음료 때문에 속도를 낮춰 둠(직진 0.12 m/s · 가속 0.3 m/s²) — 실제 컵을 올려 보고 `params/cafe_nav2_params.yaml`에서 맞춤.

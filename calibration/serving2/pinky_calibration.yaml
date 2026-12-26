@@ -1,0 +1,17 @@
+# 바퀴 보정 — 축구 프로젝트 때 잰 값 그대로 (같은 두 로봇: 축구 노랑 = 도메인 37 = 서빙 1, 축구 파랑 = 38 = 서빙 2).
+# 출처: ~/.config/pinky_soccer/camera_yellow.yaml (2026-11-23, 6번씩 반복, 사람 확인) — 축구 때도 두 대에 같은 값.
+# 공식 기본값 0.027 / 0.0961 보다 반지름 +2.5 %, 간격 +2.1 %. '실물로 시작'의 bringup이 이 값으로 켬 (procs.bringup_launch).
+odometry:
+  wheel_radius: 0.027672
+  wheel_separation: 0.098113
+  previous:
+    wheel_radius: 0.027
+    wheel_separation: 0.0961
+  trials:
+    straight: 6
+    rotate: 6
+  std:
+    wheel_radius: 0.00016
+    wheel_separation: 0.00011
+  updated: '2026-12-26 (축구 2026-11-23 측정)'
+  launch: ros2 launch pinky_bringup bringup_robot.launch.xml wheel_radius:=0.027672 wheel_separation:=0.098113
