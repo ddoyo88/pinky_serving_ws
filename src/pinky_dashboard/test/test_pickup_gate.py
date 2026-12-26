@@ -345,3 +345,22 @@ def test_later_one_moves_aside_into_open_floor(monkeypatch):
     spot = y['aside']
     assert min(m.dist(spot[:2], q) for q in s.path_of('serving1', 3.0)) >= 0.25
     assert m.dist(spot[:2], (0.90, 0.50)) <= 0.60
+
+
+def test_no_going_round_while_the_other_robot_is_close(monkeypatch):
+    """real 2026-12-26 17:53: after 5 s serving1 went round the 'person' and drove into serving2 next to it"""
+    s, n, robots, clock, figure, _ = person_service(monkeypatch)
+    n['serving1'].pts = figure
+    s.person_tick(robots)
+    s.person_tick(robots)
+    assert n['serving1'].hold == 'person'
+    n['serving1'].plan = []
+    n['serving2'].pose = (0.55, 0.20, 1.57)                               # 0.25 m away, not on the path
+    robots['serving2'] = {'state': 'to_table', 'stop': 'serve_T6_v'}
+    clock['t'] += 6.0
+    s.person_tick(robots)
+    assert n['serving1'].hold == 'person'                                  # still waiting
+    n['serving2'].pose = (0.19, 0.58, 0.0)                                # it went home
+    robots['serving2'] = {'state': 'idle'}
+    s.person_tick(robots)
+    assert n['serving1'].hold == '' and s.person['serving1']['phase'] == 'cool'

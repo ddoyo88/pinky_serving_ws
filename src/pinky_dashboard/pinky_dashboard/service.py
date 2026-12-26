@@ -39,7 +39,8 @@ PERSON_MIN = 0.06        # m: ...and at least this far ahead of the robot's cent
 PERSON_N = 5             # lidar points needed (a few stray points are noise)
 PERSON_STATIC = 0.07     # m: points this close to the map's walls / tables / chairs are those, not a person
                          # (0.04 saw chairs / tables as a person on the real robots, 2026-12-26: chairs 1-2 cm off + AMCL)
-PERSON_ROBOT = 0.10      # m: points this close to the other robot's body are that robot (its AMCL pose is cm off too)
+PERSON_ROBOT = 0.15      # m: points this close to the other robot's body are that robot (its AMCL pose is cm off too)
+PERSON_NEAR_ROBOT = 0.50 # m: never go round while the other robot is this close (real 2026-12-26 17:53: went round into it)
 PERSON_SEEN = 2          # ticks in a row (1 s) before stopping
 PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_tour plans again with it in the costmap)
 PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
@@ -580,6 +581,12 @@ class Service:
             moving = st.get('state') in ('to_table', 'returning')
             if p and p['phase'] == 'hold':
                 gone = not moving or self.blocking(rid, p['path'], robots) is None
+                me = node.map_pose()
+                crowded = me and any(q and math.dist(q[:2], me[:2]) < PERSON_NEAR_ROBOT     # out driving, not parked
+                                     for o, ost in robots.items() if o != rid and ost.get('state') in ('to_table', 'returning', 'failed')
+                                     for q in [self.fleet.get(o).map_pose()])
+                if not gone and crowded and now - p['since'] < PLAN_MAX_S:
+                    continue                       # the other robot is right here: going round would hit it — wait on
                 if gone or now - p['since'] >= PERSON_WAIT_S:
                     if node.hold == 'person':
                         node.set_hold('')
