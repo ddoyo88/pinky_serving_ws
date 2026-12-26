@@ -25,28 +25,33 @@ def at(stop, zone='pickup_2'):
 
 
 def test_both_home_leaves_room_for_the_other():
-    """가로 first, except T1 · T5: 가로 shuts both stops of T2 · T6, 세로 leaves T2 · T6 세로 (2026-12-25)"""
+    """layout l (2026-12-26): T2 · T5 가로 not used (lane 41° steep); T1 · T6 세로 leave the neighbour's 세로 free"""
     s = service({'state': 'idle', 'zone': 'pickup_2'})
     assert [s.pick_stop('serving1', f'T{k}') for k in range(1, 7)] == \
-        ['serve_T1_v', 'serve_T2', 'serve_T3', 'serve_T4', 'serve_T5_v', 'serve_T6']
+        ['serve_T1_v', 'serve_T2_v', 'serve_T3', 'serve_T4', 'serve_T5_v', 'serve_T6_v']
 
 
-def test_t1_then_t2_both_go():
-    """T1 → T2 pair: the second robot no longer waits for the first to come back"""
+def test_neighbours_both_go():
+    """T1 → T2 / T6 → T5 pairs: the second robot does not wait for the first to come back"""
     assert service(at('serve_T1_v')).pick_stop('serving1', 'T2') == 'serve_T2_v'
-    assert service(at('serve_T5_v')).pick_stop('serving1', 'T6') == 'serve_T6_v'
+    assert service(at('serve_T6_v')).pick_stop('serving1', 'T5') == 'serve_T5_v'
 
 
 def test_neighbour_busy_takes_the_vertical_stop():
     assert service(at('serve_T2')).pick_stop('serving1', 'T3') == 'serve_T3_v'
-    assert service(at('serve_T6')).pick_stop('serving1', 'T4') == 'serve_T4_v'
+    assert service(at('serve_T5')).pick_stop('serving1', 'T4') == 'serve_T4_v'
 
 
 def test_no_clear_stop_waits():
     assert service(at('serve_T3')).pick_stop('serving1', 'T2') is None
-    assert service(at('serve_T1')).pick_stop('serving1', 'T1') is None
+    assert service(at('serve_T4')).pick_stop('serving1', 'T5') is None
+
+
+def test_t1_blocks_the_other_pickup():
+    """layout l: both T1 stops block pickup_2 — serving1 waits for T1 while serving2 is out"""
+    assert service(at('serve_T4')).pick_stop('serving1', 'T1') is None
 
 
 def test_far_tables_do_not_interfere():
     assert service(at('serve_T4')).pick_stop('serving1', 'T3') == 'serve_T3'
-    assert service(at('serve_T5')).pick_stop('serving1', 'T2') == 'serve_T2'
+    assert service(at('serve_T6')).pick_stop('serving1', 'T2') == 'serve_T2_v'

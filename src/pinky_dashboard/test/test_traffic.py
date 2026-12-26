@@ -172,7 +172,7 @@ def test_dashboard_map_carries_traffic_data():
     free = info['free']
     assert free and free['pickups'] == ['pickup_1', 'pickup_2']
     assert {f'serve_T{k}' for k in range(1, 7)} | {f'serve_T{k}_v' for k in range(1, 7)} <= set(info['serves'])
-    assert free['conflicts'] and free['blocks'] and free['bad'] == []
+    assert free['conflicts'] and free['blocks'] and set(free['bad']) <= set(info['serves'])
     assert all(a in info['serves'] or a.startswith('pickup') for p in free['conflicts'] for a in p)
 
 
