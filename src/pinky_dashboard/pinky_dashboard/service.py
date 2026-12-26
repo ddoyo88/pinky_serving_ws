@@ -464,7 +464,17 @@ class Service:
         if not pose:
             return []
         rp = getattr(node, 'remaining_plan', None)
-        return (rp(pose, PLAN_AHEAD) if rp else []) or [tuple(pose[:2])]
+        pts = rp(pose, PLAN_AHEAD) if rp else []
+        route = [tuple(q) for q in (getattr(node, 'route', None) or [])]
+        if not pts and len(route) > 1:             # free driving: serve_tour follows its own path (followPath, no
+            k = min(range(len(route)), key=lambda i: math.dist(route[i], pose[:2]))   # Nav2 'navigating'): the
+            pts, length = [tuple(pose[:2])], 0.0                                       # path it published,
+            for q in route[k:]:                                                        # from the nearest point on
+                length += math.dist(pts[-1], q)
+                pts.append(q)
+                if length >= PLAN_AHEAD:
+                    break
+        return pts if len(pts) > 1 else [tuple(pose[:2])]
 
     def plan_tick(self, robots):
         """Two moving robots whose next metre of path crosses (or runs against) the other's: the one that left

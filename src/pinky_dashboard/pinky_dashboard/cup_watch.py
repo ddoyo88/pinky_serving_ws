@@ -167,7 +167,12 @@ class CupWatch:
                     self.approach(rid, st, img)
                 continue
             if st.get('state') != 'at_table' or key in self.done:
-                self.watch.pop(rid, None)
+                w = self.watch.pop(rid, None)
+                if w and w['key'] not in self.done and st.get('state') == 'returning':   # left without 받음: say why
+                    sc = w.get('scores') or {}
+                    self.fleet.get(rid).note(
+                        f"{w['table']}: 상부 카메라가 받음을 못 봄 — 기준 {sc.get('from') or '없음'}, 테이블 {sc.get('top_px', '-')} px "
+                        f"(필요 {TABLE_PX}), 트레이 {sc.get('tray', '-')} (필요 {TRAY_FRAC}), 멈춰 있음 {sc.get('still', '-')}", 'warn')
                 if st.get('state') not in ('at_table',):
                     self.pre.pop(rid, None)
                     self.prev_img.pop(rid, None)
@@ -186,8 +191,11 @@ class CupWatch:
             # no picture (the RealSense drops off USB now and then): start the at-arrival baseline over once it
             # is back — 2026-12-26 the first frames after a reconnect (exposure settling) became the baseline
             # and the next ones looked like "tray 71 % changed" -> a false 받음 with the cup still on the tray
+            # keep the baselines from before the drop, though (2026-12-26 T4: the camera dropped as serving 1 arrived,
+            # the cup was taken meanwhile, the new baselines had no cup either -> never 받음): only judge again once
+            # the picture is steady (STEADY_N); a real exposure jump still resets them (GLOBAL_FRAC below)
             if img is None:
-                w.update(base=None, tray_base=None, pre=None, steady=0, cand=None)
+                w.update(steady=0, cand=None, outage=True)
             return
         w['seq'] = self.cam.seq
         if now - w['since'] < SETTLE_S:
@@ -204,6 +212,10 @@ class CupWatch:
             and global_change(img, cand) <= GLOBAL_FRAC
         w['steady'] = w['steady'] + 1 if still else 0
         w['cand'] = img
+        if w.get('outage'):
+            if w['steady'] < STEADY_N:
+                return
+            w['outage'] = False
         if w['tray_base'] is None and w['steady'] >= 1:     # two frames alike: not a reconnect / exposure jump
             # the tray right after the robot stops, cup still on it: a hand takes it within seconds (2026-12-26 serving 1
             # at T3: taken by hand, not put on the table -> the table-only test never fired)

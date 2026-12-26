@@ -178,3 +178,21 @@ def test_cup_taken_by_hand_is_taken(monkeypatch):
     drive_in(w, fleet, cam, monkeypatch)
     run(w, fleet, cam, [scene(cam)] * 4 + [scene(cam, cup_on_tray=False)] * 12, monkeypatch)
     assert fleet.service.taken_by == ['상부 카메라']
+
+
+def test_cup_taken_while_the_camera_was_away_is_taken(monkeypatch):
+    """2026-12-26 serving 1 at T4: the RealSense dropped off USB as the robot stopped, the cup was taken meanwhile"""
+    w, cam, fleet = make(monkeypatch)
+    drive_in(w, fleet, cam, monkeypatch)
+    run(w, fleet, cam, [scene(cam)] * 4 + [None] * 8 + [scene(cam, cup_on_tray=False)] * 12, monkeypatch)
+    assert fleet.service.taken_by == ['상부 카메라']
+
+
+def test_left_without_taken_says_why(monkeypatch):
+    w, cam, fleet = make(monkeypatch)
+    drive_in(w, fleet, cam, monkeypatch)
+    run(w, fleet, cam, [scene(cam)] * 8, monkeypatch)
+    notes = []
+    fleet.node.note = lambda text, *a: notes.append(text)
+    run(w, fleet, cam, [scene(cam)], monkeypatch, state='returning')
+    assert notes and '받음을 못 봄' in notes[0]

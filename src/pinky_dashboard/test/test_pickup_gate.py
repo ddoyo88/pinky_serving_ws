@@ -8,7 +8,7 @@ POSES = {'front_pickup_1': {'x': 0.388, 'y': 0.38}, 'front_pickup_2': {'x': 0.38
 
 class Node:
     def __init__(self, name):
-        self.robot, self.pose, self.hold, self.plan = {'name': name}, None, '', []
+        self.robot, self.pose, self.hold, self.plan, self.route = {'name': name}, None, '', [], []
 
     def remaining_plan(self, pose, ahead=None):
         return self.plan
@@ -205,3 +205,12 @@ def test_first_one_stopped_by_the_gate_lets_the_waiting_one_go():
     n['serving1'].hold = 'gate'
     s.plan_tick(robots)
     assert n['serving2'].hold == ''
+
+
+def test_free_driving_path_from_traffic_route():
+    """real robots: serve_tour drives with followPath, so there is no Nav2 'navigating' plan, only traffic/route"""
+    s, n, robots = crossing_t4_t5()
+    for r in ('serving1', 'serving2'):
+        n[r].route, n[r].plan = [(0.2, 0.4)] + n[r].plan[::2], []         # path starts back at the pickup spot
+    s.plan_tick(robots)
+    assert n['serving2'].hold == 'yield' and n['serving1'].hold == ''
