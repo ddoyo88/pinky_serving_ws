@@ -24,6 +24,8 @@ DIFF = 28             # grey-level change that counts as "changed" (after a 5x5 
 TRAY_FRAC = 0.10      # share of the tray part that must change
 TABLE_PX = 250        # changed pixels on the table top (a 70 mm cup ~ 3000 px at 1280x800)
 STILL_FRAC = 0.02     # at most this share may change between two ticks = nobody's hand is moving
+GLOBAL_FRAC = 0.08    # more than this share of the whole picture changed = light / exposure, not a cup -> new baseline
+STEADY_N = 4          # baseline only after this many ticks in a row with a still picture (camera settled)
 CUP_Z = (0.09, 0.18)  # tray top .. cup rim, m above the floor
 TABLE_Z = 0.15
 
@@ -36,6 +38,11 @@ def changed(a, b, mask):
     """pixels inside mask whose grey level moved more than DIFF, and the mask's size"""
     d = (cv2.absdiff(a, b) > DIFF) & mask
     return int(d.sum()), int(mask.sum())
+
+
+def global_change(a, b):
+    """share of the whole picture (every 4th pixel) whose grey level moved more than DIFF"""
+    return float((cv2.absdiff(a[::4, ::4], b[::4, ::4]) > DIFF).mean())
 
 
 def poly_mask(shape, polys):
@@ -115,17 +122,34 @@ class CupWatch:
                 continue
             if not w or w['key'] != key:
                 self.watch[rid] = w = {'key': key, 'table': str(st.get('table') or ''), 'since': now,
-                                       'base': None, 'ok_since': None, 'scores': {}}
+                                       'base': None, 'ok_since': None, 'scores': {}, 'steady': 0, 'cand': None}
             img = self.frame()
-            if img is None:
+            if img is None or self.cam.seq == w.get('seq'):
+                # no picture (the RealSense drops off USB now and then): start the baseline over once it is back —
+                # 2026-12-26 the first frames after a reconnect (exposure still settling) became the baseline and the
+                # next ones looked like "tray 71 % changed" -> a false 받음 with the cup still on the tray
+                if img is None:
+                    w.update(base=None, steady=0, cand=None)
                 continue
+            w['seq'] = self.cam.seq
             if w['base'] is None:
                 if now - w['since'] < SETTLE_S:
                     continue
-                m = self.masks(rid, w['table'], img.shape)
+                m = w.get('masks') or self.masks(rid, w['table'], img.shape)
                 if not m or not m['tray'].any() or not m['table'].any():
                     continue
-                w.update(base=img, prev=img, masks=m)
+                w['masks'] = m
+                cand = w.get('cand')
+                still = cand is not None and changed(img, cand, m['tray'] | m['table'])[0] <= STILL_FRAC * int((m['tray'] | m['table']).sum()) \
+                    and global_change(img, cand) <= GLOBAL_FRAC
+                w['steady'] = w.get('steady', 0) + 1 if still else 0
+                w['cand'] = img
+                if w['steady'] >= STEADY_N:
+                    w.update(base=img, prev=img)
+                continue
+            if global_change(img, w['base']) > GLOBAL_FRAC:      # the whole picture moved: light / exposure / camera
+                w.update(base=None, steady=0, cand=img, ok_since=None)
+                w['scores'] = {'relit': True}
                 continue
             m = w['masks']
             tray_n, tray_a = changed(img, w['base'], m['tray'])
