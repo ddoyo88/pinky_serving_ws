@@ -108,6 +108,7 @@ class Service:
         self.gate = None                # free driving: robot using the pickup area now (the other waits outside)
         self.gated = {}                 # robot -> since when the dashboard holds it at the pickup area
         self.gate_skip = set()          # held GATE_MAX_S already: not again until it has left the area
+        self.gate_state = None          # the state the gate robot had when it took the area (one leg)
         self.lock = threading.Lock()
         self.file = os.path.join(getattr(fleet, 'data_dir', '.'), 'service_trips.jsonl')   # every finished trip
         self.history = self.load()
@@ -371,22 +372,29 @@ class Service:
         """Both pickup fronts are 0.2 m apart and a robot needs ~0.32 m to turn: two robots coming home together
         lock each other in front of the pickup zones (T6 -> T3 pair, 2026-12-25). The first robot to come within
         GATE_R of its pickup front (coming back, or still leaving) has the area; the other one coming back is held
-        (traffic/hold 'gate': serve_tour stops where it is) until the first one is parked or gone."""
+        (traffic/hold 'gate': serve_tour stops where it is) until the first one is parked or gone. A robot leaving
+        its pickup spot while the other one has the area waits too (2026-12-26)."""
         near = {}
         for rid, st in robots.items():
             d = self.near_home(rid, st) if st.get('state') in ('returning', 'to_table', 'failed') else None
             near[rid] = d is not None and d < GATE_R
         g = self.gate
-        if g and not near.get(g):
+        # the area is held for one leg: leaving it, or coming back. A short table trip (T5: never 0.45 m away) must
+        # not carry the claim from leaving to coming back (T5 -> T2 pair 2026-12-26: both robots locked 4 cm apart)
+        if g and (not near.get(g) or robots.get(g, {}).get('state') != self.gate_state):
             self.gate = g = None
         if not g:
-            inside = [r for r in robots if near.get(r) and r not in self.gated]
-            if inside:
-                self.gate = g = min(inside, key=lambda r: self.near_home(r, robots[r]) or 9)
+            inside = [r for r in robots if near.get(r)]
+            if inside:                                    # leaving first (it is on its way out), then the nearer one
+                self.gate = g = min(inside, key=lambda r: (robots[r].get('state') == 'returning',
+                                                           self.near_home(r, robots[r]) or 9))
+                self.gate_state = robots[g].get('state')
         for rid, st in robots.items():
             if not near.get(rid):
                 self.gate_skip.discard(rid)
-            want = bool(g and rid != g and near.get(rid) and st.get('state') == 'returning' and rid not in self.gate_skip)
+            # anyone else in the area waits where it is: coming back (outside), or still parked at its pickup spot
+            want = bool(g and rid != g and near.get(rid) and st.get('state') in ('returning', 'to_table')
+                        and rid not in self.gate_skip)
             since = self.gated.get(rid)
             if want and since is None:
                 self.gated[rid] = time.time()
