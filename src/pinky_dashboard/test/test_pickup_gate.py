@@ -130,3 +130,15 @@ def test_far_apart_nobody_stops():
     n['serving1'].pose, n['serving2'].pose = (1.0, 0.6, 0.0), (0.5, 0.3, 0.0)
     s.near_tick({'serving1': {'state': 'to_table', 'stop': 'serve_T4_v'}, 'serving2': {'state': 'returning', 'zone': 'pickup_2'}})
     assert n['serving1'].hold == '' and n['serving2'].hold == ''
+
+
+def test_the_first_one_held_by_the_pickup_gate_lets_the_later_one_go():
+    """real robots 2026-12-26: serving1 (left T4 first) waited for the pickup gate, serving2 waited for serving1"""
+    s, n, robots = bumped()
+    s.near_tick(robots)
+    assert n['serving2'].hold == 'near'
+    n['serving1'].hold = 'gate'
+    s.near_tick(robots)
+    assert n['serving2'].hold == '' and n['serving1'].hold == 'gate'
+    s.near_tick(robots)
+    assert n['serving2'].hold == ''

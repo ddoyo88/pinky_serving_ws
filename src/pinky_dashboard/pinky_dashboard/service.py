@@ -431,9 +431,14 @@ class Service:
         if len(moving) == 2 and all(bodies.get(r) for r in moving):
             A, B = (placed(bodies[r], fp) for r in moving)
             gap = min(min(point_poly_dist(p, B) for p in A), min(point_poly_dist(p, A) for p in B))
-        for rid in list(self.near_held):           # let go: apart again, parked, stopped serving, or too long
-            since = self.near_held[rid][0]
-            if gap is None or gap > NEAR_FREE_M or rid not in moving or time.time() - since > NEAR_MAX_S:
+        def held_else(r):                          # stopped by something else (the pickup gate): it cannot go first
+            h = self.fleet.get(r).hold
+            return bool(h) and h != 'near'
+        for rid in list(self.near_held):           # let go: apart again, parked, stopped serving, too long, or
+            since = self.near_held[rid][0]          # the one it waits for is itself held (real 2026-12-26: deadlock)
+            others = [r for r in moving if r != rid]
+            if (gap is None or gap > NEAR_FREE_M or rid not in moving or time.time() - since > NEAR_MAX_S
+                    or any(held_else(r) for r in others)):
                 self.release_near(rid)
         if gap is not None and gap < NEAR_HOLD_M and len(self.near_held) == 1:
             (held, (since, swapped)), = self.near_held.items()
@@ -445,6 +450,10 @@ class Service:
         if gap is None or gap >= NEAR_HOLD_M or self.near_held:
             return
         first, later = sorted(moving, key=lambda r: self.leg_start(r, robots[r]))
+        if held_else(first):                       # the gate stopped the first one: the later one goes on
+            first, later = later, first
+        if held_else(later):
+            return
         self.hold_near(later, first, gap)
 
     def leg_start(self, rid, st):
