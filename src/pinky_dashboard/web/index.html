@@ -90,7 +90,8 @@
     <div class="card orders-card" id="svc-card">
       <h2>서빙 운영 <span class="tag" id="svc-count"></span>
         <button class="primary tiny" id="svc-start" style="margin-left:auto">두 대 운영 시작</button>
-        <button class="ghost tiny" id="svc-stop">정지</button></h2>
+        <button class="ghost tiny" id="svc-stop">정지</button>
+        <button class="ghost tiny" id="svc-locate" title="로봇 위 마커로 두 대의 실제 위치를 Nav2에 넣음">두 대 위치 잡기</button></h2>
       <div class="guide small">픽업존에서 기다리다가 <b>음료가 트레이에 올려진 로봇이 바로 출발</b> → 그 음료의 테이블 → 가져갈 때까지(최대 60 s) 기다림 → 자기 픽업존 (서빙 1 = 픽업 1 파랑, 서빙 2 = 픽업 2 노랑). <b>한 대에 음료 하나</b>, 아무 테이블이나. 팔이 아직 없어서 <b>음료 올림</b> 버튼(또는 아래 서빙 지시)이 <code>tray/loaded</code>를 대신 보냅니다. 받음은 상부 카메라가 컵이 테이블로 옮겨진 것을 보고 자동으로(또는 <b>음료 가져감</b> 버튼).</div>
       <div class="grid g2" id="svc-robots"></div>
       <h3 class="small" style="margin:12px 0 4px;display:flex;align-items:center">서빙 기록 <span class="muted small" id="svc-sum" style="margin-left:8px"></span>

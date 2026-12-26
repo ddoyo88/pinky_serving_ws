@@ -23,6 +23,7 @@ robots:
     color: '#ff5fa2'
     start_pose: pickup_1      # 픽업 1 (팔 앞 아래)
     led: [0, 90, 255]         # 뒤 LED 띠 · 얼굴 화면 띠 = 파랑 (2026-12-26)
+    marker: 20                # 로봇 위 ArUco 마커 번호 (상부 카메라로 위치 잡기, 2026-12-26)
     ssh: pinky@192.168.204.102   # 노랑 pinky1 (fastcampus_13F)
   - id: serving2
     name: 서빙 2
@@ -32,4 +33,5 @@ robots:
     color: '#4fb3ff'
     start_pose: pickup_2      # 픽업 2 (팔 앞 위)
     led: [255, 180, 0]        # 뒤 LED 띠 · 얼굴 화면 띠 = 노랑 (2026-12-26)
+    marker: 21                # 로봇 위 ArUco 마커 번호
     ssh: pinky@192.168.204.104   # 파랑 raspi (fastcampus_13F)

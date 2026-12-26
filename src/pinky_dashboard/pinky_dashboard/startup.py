@@ -85,6 +85,13 @@ class Startup:
                     procs.start(r, 'nav2', {})
             self.wait_for(lambda: [name(r) for r in rids if nodes[r].rate('amcl').age() is None], NAV_WAIT, 'nav2', 'AMCL 위치')
             time.sleep(3.0)                       # costmaps / BT navigator activate right after AMCL
+            if mode != 'sim':                     # the robot may not stand on its pickup spot: the overhead camera says where
+                for r in rids:
+                    try:
+                        self.fleet.locator.apply(r)
+                    except Exception as error:     # noqa: BLE001 — not calibrated / not seen: keep the start pose
+                        nodes[r].note(f'상부 카메라로 위치 못 잡음 (시작 위치 그대로): {error}', 'warn')
+                time.sleep(2.0)
             self.step('nav2', 'ok')
             # 3) 서빙 운영: each robot waits in its pickup zone for a drink
             self.step('service', 'run')

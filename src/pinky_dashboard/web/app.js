@@ -559,6 +559,8 @@ function renderService(s) {
       <div class="svc-sim" data-c="sim"><span class="muted small">${v.free ? '음료 올림 →' : '시뮬 · 음료 올림 →'}</span>
         ${v.tables.map((t) => `<button class="primary tiny" data-sload="${r.id}" data-table="${t}">${t}</button>`).join('')}
         <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div>
+      <div class="row"><span class="muted small">상부 카메라 위치</span> <span class="muted small" data-c="loc"></span>
+        <span style="margin-left:auto"></span><button class="ghost tiny" data-lapply="${r.id}" title="로봇 위 마커로 실제 위치를 읽어 Nav2(AMCL)에 넣음">위치 잡기</button><button class="ghost tiny" data-lcal="${r.id}" title="Nav2 위치가 맞을 때(픽업 자리에 놓고 막 시작했을 때 · 서빙 뒤) 누름 — 누를 때마다 맞춤이 좋아짐">마커 맞추기</button></div>
       <div class="row" data-c="fail" hidden><span class="muted small">실패 — 스스로 복구해 다시 시도 중</span>
         <button class="primary tiny" data-sretry="${r.id}" style="margin-left:auto">지금 다시 시도</button></div></div>`).join('');
   }
@@ -568,6 +570,14 @@ function renderService(s) {
     const st = v.robots[r.id] || {};
     const q = (c) => el.querySelector(`[data-c="${c}"]`);
     const [lbl, cls] = st.state ? (SVC_STATE[st.state] || [st.state, '']) : [st.running ? '시작 중' : '꺼짐', ''];
+    const lo = (s.fleet.locate || {})[r.id];
+    if (lo) {
+      const deg = (a) => Math.round(a * 180 / Math.PI);
+      q('loc').textContent = lo.marker == null ? 'robots.yaml에 marker 없음'
+        : !lo.calibrated ? `마커 ${lo.marker}번 · 맞추기 전` + (lo.seen ? '' : ' · 안 보임')
+        : lo.seen ? `마커 ${lo.marker}번 (${lo.seen[0].toFixed(2)}, ${lo.seen[1].toFixed(2)}) ${deg(lo.seen[2])}° · 맞춤 ${lo.cal.n}개 · 오차 ${Math.round((lo.cal.err || 0) * 1000)} mm`
+        : `마커 ${lo.marker}번 안 보임`;
+    }
     q('st').textContent = lbl; q('st').className = 'tag ' + cls;
     if (st.state && st.state !== 'idle') busy += 1;
     const zname = (z) => (z === 'wait_1' ? '대기존' : z === 'yield_1' ? '양보존' : v.oneway && z === 'pickup_1' ? '픽업존' : (z || '').replace('pickup_', '픽업 '));
@@ -628,6 +638,9 @@ $('svc-card').addEventListener('click', (e) => {
   if (b.dataset.sstop) act(b, () => api('/api/service', { action: 'stop', robot: b.dataset.sstop }), '서빙 운영 정지');
   if (b.dataset.sload) act(b, () => api('/api/service', { action: 'loaded', robot: b.dataset.sload, table: b.dataset.table }), `음료 올림: ${b.dataset.table} → 출발`);
   if (b.dataset.sretry) act(b, () => api('/api/service', { action: 'retry', robot: b.dataset.sretry }), '복구 · 다시 시도');
+  if (b.id === 'svc-locate') act(b, () => api('/api/locate', { action: 'apply' }), '두 대 위치 잡기 (상부 카메라)');
+  if (b.dataset.lapply) act(b, () => api('/api/locate', { action: 'apply', robot: b.dataset.lapply }), '위치 잡기 (상부 카메라)');
+  if (b.dataset.lcal) act(b, () => api('/api/locate', { action: 'calibrate', robot: b.dataset.lcal }), '마커 맞추기 (지금 Nav2 위치가 맞다고 봄)');
   if (b.dataset.staken) act(b, () => api('/api/service', { action: 'taken', robot: b.dataset.staken }), '음료 가져감 → 돌아옴');
 });
 

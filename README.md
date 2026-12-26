@@ -284,6 +284,7 @@ ros2 run pinky_dashboard cafe_bridge --ros-args -p url:=http://localhost:8081   
 - 서빙 2가 파랑 픽업(pickup_1)으로 들어감 (2026-12-26): 자유 주행 서빙 운영은 켜질 때 **가장 가까운** 픽업을 자기 자리로 삼았음 — 실행 탭 기본 투어가 서빙 2를 pickup_1에 세워 둔 채 서빙 운영을 켜서. → 대시보드가 `robots.yaml` `start_pose`를 `serve_tour --home`으로 넘김(서빙 1 = pickup_1 파랑, 서빙 2 = pickup_2 노랑), 다른 데 서 있으면 먼저 자기 자리로 감.
 - 뒤 LED가 파랑으로 남아 있던 것: 축구 때 `pinky_display.py`가 LED 띠(pinkylib, 8칸)에 팀 색을 켜 둔 것. 공식 `pinky_lamp_control`(GPIO 19)은
   이 로봇에서 보이는 LED가 없음 → 얼굴 화면(`pi_face.py`)이 LED 띠도 맡음 (`robots.yaml` `led`).
+- 재부팅 뒤 '픽업존으로 이동'이 바로 "도착"으로 끝나고 안 움직임: '실물로 시작'은 AMCL을 각 로봇의 픽업 자리(`start_pose`)에서 시작하는데 로봇은 T6 옆에 있었음(0.3 m 어긋남, 라이다로 안 돌아옴). → **상부 카메라로 위치 잡기** (`marker_pose.py`): 로봇 위 ArUco 마커(`robots.yaml` `marker`: 서빙 1 = 20, 서빙 2 = 21)를 상부 카메라로 읽어 `/initialpose`로 넣음. '실물로 시작'이 AMCL 뒤 자동으로 하고, 명령 탭 서빙 운영 칸에 '두 대 위치 잡기' · 로봇별 '위치 잡기'. 처음 한 번 **마커 맞추기**가 필요함: 로봇을 픽업 자리에 놓고 시작한 뒤(또는 서빙 뒤 Nav2 위치가 맞을 때) 누름 → `calibration/markers.yaml`(마커 높이 · 로봇 안 위치 · 방향, 0.3 m 넘게 떨어진 곳 두 군데 이상이면 높이까지 맞춤).
 - 재부팅 직후 '실물로 시작'에서 얼굴 화면이 안 나옴: `pi_face.py`가 LCD를 켜다 `lgpio.error: 'GPIO not allocated'`로 꺼짐(부팅 1분 안, bringup과 같이 켤 때). 1분 뒤 다시 켜니 정상 → LCD 켜기를 3 s 간격 10번까지 다시 시도. 그래도 안 나오면 실행 탭에서 '얼굴 화면'을 다시 켬.
 - **자유 주행 경우의 수 (2026-12-22, 진행 중):** 찾아서 고친 것
   - Nav2 도착 판정이 여러 개면 FollowPath에 `goal_checker_id`를 꼭 줘야 함(빈 이름은 전부 거절) → serve_tour 모든 호출에 이름 지정.

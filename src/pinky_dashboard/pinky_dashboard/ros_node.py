@@ -113,6 +113,7 @@ class RobotNode(Node):
         self.rates = {}
         self.log = collections.deque(maxlen=200)
         self.cmd_pub = self.create_publisher(Twist, 'cmd_vel', 10)
+        self.initial_pub = self.create_publisher(PoseWithCovarianceStamped, 'initialpose', 10)   # 상부 카메라로 위치 잡기
         self._saved = None
 
         # robot state
@@ -246,6 +247,21 @@ class RobotNode(Node):
         self.note(f'{robot["name"]} 연결 ({where}), 데이터 폴더 {data_dir}')
 
     # ---------------------------------------------------------------- utils
+    def set_initial_pose(self, x, y, yaw, sd_xy=0.04, sd_yaw=0.08):
+        """AMCL restarts from this map pose (the overhead camera's marker pose)."""
+        msg = PoseWithCovarianceStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.pose.position.x, msg.pose.pose.position.y = float(x), float(y)
+        msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        cov = [0.0] * 36
+        cov[0] = cov[7] = sd_xy ** 2
+        cov[35] = sd_yaw ** 2
+        msg.pose.covariance = cov
+        for _ in range(3):           # AMCL may miss the first one right after it starts
+            self.initial_pub.publish(msg)
+            time.sleep(0.1)
+
     def note(self, text, level='info'):
         with self.lock:
             self.log.append({'t': time.strftime('%H:%M:%S'), 'level': level, 'text': text})

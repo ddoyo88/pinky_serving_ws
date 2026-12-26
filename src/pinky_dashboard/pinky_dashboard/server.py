@@ -31,6 +31,7 @@ from .service import Service
 from .startup import Startup
 from .overhead import OverheadCameras
 from .cup_watch import CupWatch
+from .marker_pose import Locator
 from .procs import CATALOG, ProcessManager
 from .ros_node import RobotNode
 from .traffic import Traffic
@@ -79,6 +80,8 @@ class Fleet:
         # 받음 by the ceiling camera (cup from the tray onto the table, 2026-12-26): the first camera with a pose
         cam = next((c for c in self.overhead.cams.values() if c.pose), None)
         self.cups = CupWatch(self, cam) if cam else None
+        # 상부 카메라로 위치 잡기 (robot markers -> /initialpose, 2026-12-26)
+        self.locator = Locator(self, cam, os.path.join(data_dir, 'markers.yaml'))
         poses = self.map['info']['poses'] if self.map else {}
         for node in self.nodes.values():
             p = poses.get(node.robot.get('start_pose', 'pickup_1'))
@@ -126,6 +129,7 @@ class Fleet:
         fleet['startup'] = self.startup.snapshot()
         fleet['overhead'] = self.overhead.state()
         fleet['cups'] = self.cups.state() if self.cups else {}
+        fleet['locate'] = self.locator.state()
         self.refresh_map()
         return {'time': time.time(), 'robots': robots, 'catalog': CATALOG, 'fleet': fleet,
                 'map_version': self.map_stamp}
@@ -269,6 +273,23 @@ class Fleet:
         if a == 'reset_stats':
             return self.service.reset_stats()
         raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / loaded / taken / retry / clear / reset_stats)')
+
+    def locate(self, b):
+        """상부 카메라 마커로 위치 잡기 (apply) / 지금 AMCL 위치로 마커 맞추기 (calibrate)."""
+        a, rid = b.get('action', 'apply'), b.get('robot')
+        if a == 'calibrate':
+            return self.locator.calibrate(rid)
+        if a == 'apply':
+            if rid:
+                return self.locator.apply(rid)
+            out = {}
+            for r in self.order:
+                try:
+                    out[r] = self.locator.apply(r)
+                except Exception as error:     # noqa: BLE001 — the other robot may still be seen
+                    out[r] = {'error': str(error)}
+            return out
+        raise ValueError(f'위치 잡기 동작 {a!r} 없음 (apply / calibrate)')
 
     def teleop(self, robot_id, linear, angular):
         """수동 조종 (held button). Refused while Nav2 or a serving tour drives the robot; stop always goes."""
@@ -493,6 +514,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {'ok': True, 'result': res})
             if url.path == '/api/service':    # {action: start|stop|loaded|taken|clear, robot, table}
                 return self.send(200, {'ok': True, 'result': FLEET.service_action(b)})
+            if url.path == '/api/locate':     # {action: apply|calibrate, robot} — no robot: every robot
+                return self.send(200, {'ok': True, 'result': FLEET.locate(b)})
             if url.path == '/api/traffic':    # {enabled: bool}
                 return self.send(200, {'ok': True, 'result': FLEET.traffic.set_enabled(b.get('enabled'))})
             route = ROUTES.get(url.path)
