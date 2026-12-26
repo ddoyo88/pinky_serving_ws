@@ -239,7 +239,8 @@ class Face(Node):
                 self.tune('reverse', keep=lambda: self.state in DRIVING and self.speed < -MOVING)
                 time.sleep(REVERSE_S)
                 continue
-            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > RIDE_REST_S:
+            if (self.a.ride and self.state in DRIVING and self.speed > MOVING
+                    and time.time() - last_bell > RIDE_REST_S):
                 # stops when the drive is over (arrived / waiting) or the robot starts backing up (-> 후진음)
                 self.tune('ride', keep=lambda: self.state in DRIVING and self.speed > -MOVING)
                 last_bell = time.time()
@@ -273,6 +274,7 @@ class Face(Node):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--volume', type=int, default=50, help='buzzer duty 0-100 (0 = no sound)')
+    ap.add_argument('--ride', action='store_true', help='play the 자전거 tune while driving forward (off: 2026-12-26)')
     ap.add_argument('--face', default='happy',
                     help='pinky_emotion GIF while waiting: angry basic bored fun happy hello interest sad')
     ap.add_argument('--rgb', default='255,180,0', help='LED strip colour r,g,b (0-255)')
