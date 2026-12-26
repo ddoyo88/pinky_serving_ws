@@ -43,6 +43,7 @@ PERSON_ROBOT = 0.10      # m: points this close to the other robot's body are th
 PERSON_SEEN = 2          # ticks in a row (1 s) before stopping
 PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_tour plans again with it in the costmap)
 PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
+GATE_KEEP_S = 6.0        # s: the pickup area does not change hands again sooner than this
 PLAN_SWAP_S = 8.0
 YIELD_COOL_S = 3.0       # s: after going on again, no new 'yield' stop this long        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
@@ -763,7 +764,10 @@ class Service:
         blk = {rid: self.dock_blocker(rid, robots) for rid, st in robots.items()
                if st.get('state') in ('returning', 'to_table')}
         g = self.gate
-        if g and blk.get(g):
+        # whoever has the area keeps it at least GATE_KEEP_S (real 2026-12-26 17:04: serving 2 leaving for T4 and serving 1
+        # back from T1 blocked each other's turning space -> the area changed hands every 2-6 s, both stop-start)
+        kept = time.time() - getattr(self, 'gate_since', 0.0) < GATE_KEEP_S and not getattr(self, 'gate_fallback', False)
+        if g and blk.get(g) and not kept:
             self.gate = g = None
         # the area is held for one leg: leaving it, or coming back. A short table trip (T5: never 0.45 m away) must
         # not carry the claim from leaving to coming back (T5 -> T2 pair 2026-12-26: both robots locked 4 cm apart)
@@ -775,6 +779,8 @@ class Service:
                 self.gate = g = min(inside, key=lambda r: (robots[r].get('state') == 'returning',
                                                            self.near_home(r, robots[r]) or 9))
                 self.gate_state = robots[g].get('state')
+                self.gate_since = time.time()
+                self.gate_fallback = bool(blk.get(g))     # got it only because nobody free was near: not kept
         for rid, st in robots.items():
             if not near.get(rid):
                 self.gate_skip.discard(rid)

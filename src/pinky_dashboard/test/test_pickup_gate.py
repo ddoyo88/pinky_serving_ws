@@ -288,3 +288,15 @@ def test_beside_the_path_is_not_in_the_way(monkeypatch):
     n['serving1'].pts = [(x, y + 0.15) for x, y in figure]               # 15 cm to the side
     s.person_tick(robots)
     assert n['serving1'].hold == ''
+
+
+def test_area_does_not_flip_between_leaving_and_returning():
+    """real 2026-12-26 17:04: serving2 leaving for T4, serving1 back from T1 — each in the other's turning space"""
+    s, n = service()
+    n['serving2'].pose, n['serving1'].pose = (0.39, 0.58, 0.0), (0.75, 0.62, 3.1)
+    robots = {'serving1': {'state': 'returning', 'zone': 'pickup_1'}, 'serving2': {'state': 'to_table', 'zone': 'pickup_2'}}
+    s.gate_tick(robots)
+    assert s.gate == 'serving2' and n['serving1'].hold == 'gate'
+    n['serving1'].pose = (0.42, 0.42, 3.1)                     # serving1 crept into serving2's turning space
+    s.gate_tick(robots)
+    assert s.gate == 'serving2'                               # kept: no hand-over within GATE_KEEP_S
