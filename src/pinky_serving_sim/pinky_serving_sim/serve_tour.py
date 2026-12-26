@@ -68,6 +68,9 @@ def path_msg(nav, pts):
     return m
 
 
+STALL_S = 30.0         # a Nav2 task with no robot motion this long is given up (lost result, 2026-12-26)
+
+
 class Clock0:
     """Clock for service legs (no per-stop timeout: a drink may take a while)."""
     def __init__(self):
@@ -1134,8 +1137,12 @@ def main():
             return time.monotonic() - self.t0 - self.held > a.timeout
 
     def run(start, clock, interruptible=True, tick=None):
-        """Run one Nav2 task to the end. Returns 'ok', 'failed' or 'held' (hold came: task cancelled)."""
+        """Run one Nav2 task to the end. Returns 'ok', 'failed' or 'held' (hold came: task cancelled).
+        Stalled = the robot has not moved (1 cm / 3 deg) for STALL_S while the task is still open: cancel it and
+        report 'failed' (the caller retries). 2026-12-26 서빙 1: Nav2 logged 'Reached the goal' but the result never
+        came back here -> the service leg (no per-stop timeout) waited 400 s in front of its pickup spot."""
         start()
+        last, moved = where(), time.monotonic()
         while not nav.isTaskComplete():
             rclpy.spin_once(nav, timeout_sec=0.05)
             if tick:
@@ -1147,6 +1154,17 @@ def main():
                 return 'held'
             if clock.over():
                 nav.cancelTask()
+            me = where()
+            if me and (not last or math.hypot(me[0] - last[0], me[1] - last[1]) > 0.01
+                       or abs(math.atan2(math.sin(me[2] - last[2]), math.cos(me[2] - last[2]))) > 0.05):
+                last, moved = me, time.monotonic()
+            elif time.monotonic() - moved > STALL_S:
+                print(f'  Nav2 task open but the robot has not moved for {STALL_S:.0f} s — cancelling', flush=True)
+                nav.cancelTask()
+                end = time.monotonic() + 5.0
+                while not nav.isTaskComplete() and time.monotonic() < end:
+                    rclpy.spin_once(nav, timeout_sec=0.05)
+                return 'failed'
         return 'ok' if nav.getResult() == TaskResult.SUCCEEDED else 'failed'
 
     def go(name, clock):
