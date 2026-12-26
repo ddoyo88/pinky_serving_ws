@@ -4,14 +4,16 @@ The cup is a clear plastic one: the lidar sees it only now and then, but from ab
 
     table  the table the robot serves: its top (150 mm cube) up to cup height (+120 mm, a tall cup on the far side
            of the top shows above the top's outline), minus the robot itself (body + tray + cup, a margin around)
-    tray   the robot's tray at cup height (shown on the 관제 picture and in the scores; not needed for the verdict)
+    tray   the robot's tray at cup height, compared with right after the robot stopped (cup still on it)
 
 The table's baseline is taken while the robot is still on its way (more than APPROACH_M from the table, picture
 still), so a cup taken off the tray the moment the robot stops is not in the baseline either (2026-12-26 T4: the
 cup was gone before the old at-arrival baseline -> "nothing changed" -> no 받음). Without one (the robot was
 already there, the picture kept moving, the light changed) the baseline is taken after arrival as before.
 
-받음 = something new on the table (TABLE_PX changed pixels) AND the picture is still (no hand moving) for HOLD_S.
+받음 = (the cup left the tray: TRAY_FRAC of the tray part changed since right after the robot stopped — taken by
+hand, 2026-12-26 — OR something new on the table: TABLE_PX changed pixels) AND the picture is still (no hand moving)
+for HOLD_S.
 Same pixels before and after: a few cm of AMCL error only shifts where we look, not what we compare.
 """
 import threading
@@ -20,11 +22,11 @@ import time
 import cv2
 import numpy as np
 
-SETTLE_S = 1.0        # after at_table: the robot has stopped, its pose is final -> the masks
+SETTLE_S = 0.3        # after at_table: the robot has stopped, its pose is final -> the masks and the tray baseline
 HOLD_S = 1.0          # the verdict must hold (and the picture be still) this long
 TICK_S = 0.25
 DIFF = 28             # grey-level change that counts as "changed" (after a 5x5 blur)
-TRAY_FRAC = 0.10      # share of the tray part that changed = the cup left (score only)
+TRAY_FRAC = 0.10      # share of the tray part that changed = the cup left the tray
 TABLE_PX = 250        # changed pixels on / above the table top (a 70 mm cup ~ 3000 px at 1280x800)
 STILL_FRAC = 0.02     # at most this share may change between two ticks = nobody's hand is moving
 GLOBAL_FRAC = 0.08    # more than this share of the whole picture changed = light / exposure, not a cup -> new baseline
@@ -202,8 +204,13 @@ class CupWatch:
             and global_change(img, cand) <= GLOBAL_FRAC
         w['steady'] = w['steady'] + 1 if still else 0
         w['cand'] = img
-        if w['tray_base'] is None and w['steady'] >= STEADY_N:
+        if w['tray_base'] is None and w['steady'] >= 1:     # two frames alike: not a reconnect / exposure jump
+            # the tray right after the robot stops, cup still on it: a hand takes it within seconds (2026-12-26 serving 1
+            # at T3: taken by hand, not put on the table -> the table-only test never fired)
             w['tray_base'] = img
+        if w['tray_base'] is not None and global_change(img, w['tray_base']) > GLOBAL_FRAC:
+            w['tray_base'] = None                                # taken during an exposure jump: take it again
+            return
         if w['base'] is None:
             if w['pre'] is not None and global_change(img, w['pre']) <= GLOBAL_FRAC:
                 w['base'], w['from'] = w['pre'], 'before'
@@ -212,20 +219,21 @@ class CupWatch:
             else:
                 return
         if global_change(img, w['base']) > GLOBAL_FRAC:          # the whole picture moved: light / exposure / camera
-            w.update(base=None, pre=None, ok_since=None, scores={'relit': True})
+            w.update(base=None, tray_base=None, pre=None, ok_since=None, scores={'relit': True})
             return
         table_n, _ = changed(img, w['base'], m['table'])
         tray_n, tray_a = changed(img, w['tray_base'], m['tray']) if w['tray_base'] is not None else (0, 1)
         table_ok = table_n >= TABLE_PX
         w['scores'] = {'from': w.get('from'), 'top_px': table_n, 'tray': round(tray_n / max(tray_a, 1), 3),
                        'tray_ok': tray_n >= TRAY_FRAC * tray_a, 'table_ok': table_ok, 'still': still}
-        if table_ok and still:
+        tray_ok = w['scores']['tray_ok']
+        if (table_ok or tray_ok) and still:
             w['ok_since'] = w['ok_since'] or now
             if now - w['ok_since'] >= HOLD_S:
                 self.done.add(w['key'])
                 try:
                     self.fleet.service.taken(rid, by='상부 카메라')
-                    self.fleet.get(rid).note(f"{w['table']}: 테이블 위에 컵이 놓임 (상부 카메라) — 받음", 'info')
+                    self.fleet.get(rid).note(f"{w['table']}: {'테이블 위에 컵이 놓임' if table_ok else '트레이에서 컵을 가져감'} (상부 카메라) — 받음", 'info')
                 except Exception as error:   # noqa: BLE001 — someone pressed 받음 first
                     self.fleet.get(rid).note(f'상부 카메라 받음: {error}', 'warn')
         else:

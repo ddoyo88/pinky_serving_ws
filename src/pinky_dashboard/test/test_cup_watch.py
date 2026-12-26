@@ -170,3 +170,11 @@ def test_people_moving_elsewhere_do_not_stop_the_drive_in_baseline(monkeypatch):
     run(w, fleet, cam, busy, monkeypatch, state='to_table', pose=AWAY)
     run(w, fleet, cam, [scene(cam, cup_on_tray=False, cup_on_table=True)] * 16, monkeypatch)
     assert fleet.service.taken_by == ['상부 카메라']
+
+
+def test_cup_taken_by_hand_is_taken(monkeypatch):
+    """2026-12-26 serving 1 at T3: the cup was taken off the tray by hand, not put on the table"""
+    w, cam, fleet = make(monkeypatch)
+    drive_in(w, fleet, cam, monkeypatch)
+    run(w, fleet, cam, [scene(cam)] * 4 + [scene(cam, cup_on_tray=False)] * 12, monkeypatch)
+    assert fleet.service.taken_by == ['상부 카메라']
