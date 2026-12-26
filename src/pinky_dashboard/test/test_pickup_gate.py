@@ -233,13 +233,15 @@ def person_service(monkeypatch):
     n['serving1'].pose, n['serving2'].pose = (0.50, 0.44, 0.0), (0.19, 0.58, 0.0)
     n['serving1'].plan = line((0.50, 0.44), (0.92, 0.44))
     robots = {'serving1': {'state': 'to_table', 'stop': 'serve_T5_v'}, 'serving2': {'state': 'idle'}}
-    figure = [(0.75 + dx, 0.44 + dy) for dx in (-0.01, 0.0, 0.01) for dy in (-0.01, 0.01)]
+    figure = [(0.75 + dx, 0.44 + dy) for dx in (-0.02, -0.01, 0.0, 0.01, 0.02) for dy in (-0.01, 0.01)]
     return s, n, robots, clock, figure, grid
 
 
 def test_person_on_the_path_stop_then_go_on_when_gone(monkeypatch):
     s, n, robots, clock, figure, _ = person_service(monkeypatch)
     n['serving1'].pts = figure
+    s.person_tick(robots)
+    assert n['serving1'].hold == ''                                        # seen once: not yet
     s.person_tick(robots)
     assert n['serving1'].hold == 'person'
     n['serving1'].plan, n['serving1'].pts = [], []                         # stopped (no plan), the figure taken away
@@ -251,6 +253,7 @@ def test_person_on_the_path_stop_then_go_on_when_gone(monkeypatch):
 def test_person_still_there_after_5s_go_round_no_new_stop(monkeypatch):
     s, n, robots, clock, figure, _ = person_service(monkeypatch)
     n['serving1'].pts = figure
+    s.person_tick(robots)
     s.person_tick(robots)
     n['serving1'].plan = []
     clock['t'] += 3.0
@@ -270,10 +273,12 @@ def test_tables_and_the_other_robot_are_not_a_person(monkeypatch):
     grid[100 - 1 - 44 - 3:100 - 1 - 44 + 4, 72:79] = 0                    # a table edge at (0.75, 0.44) on the map
     n['serving1'].pts = figure
     s.person_tick(robots)
+    s.person_tick(robots)
     assert n['serving1'].hold == ''
     grid[:, :] = 255
     s._static = None
-    n['serving2'].pose = (0.80, 0.44, 3.14)                               # the other robot standing there
+    n['serving2'].pose = (0.85, 0.44, 3.14)                               # the other robot there (pose 5 cm off)
+    s.person_tick(robots)
     s.person_tick(robots)
     assert n['serving1'].hold == ''
 

@@ -36,8 +36,11 @@ PLAN_MAX_S = 45.0        # s: a robot waits at most this long for the other one'
 PERSON_AHEAD = 0.50      # m of the robot's path checked for something new standing on it (a person figure)
 PERSON_W = 0.09          # m: ...this close to the path (body half width 0.055 + margin)
 PERSON_MIN = 0.06        # m: ...and at least this far ahead of the robot's centre (its own front is 0.042)
-PERSON_N = 3             # lidar points needed (one stray point is noise)
-PERSON_STATIC = 0.04     # m: points this close to the map's walls / tables / chairs are those, not a person
+PERSON_N = 5             # lidar points needed (a few stray points are noise)
+PERSON_STATIC = 0.07     # m: points this close to the map's walls / tables / chairs are those, not a person
+                         # (0.04 saw chairs / tables as a person on the real robots, 2026-12-26: chairs 1-2 cm off + AMCL)
+PERSON_ROBOT = 0.10      # m: points this close to the other robot's body are that robot (its AMCL pose is cm off too)
+PERSON_SEEN = 2          # ticks in a row (1 s) before stopping
 PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_tour plans again with it in the costmap)
 PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
 PLAN_SWAP_S = 8.0
@@ -545,7 +548,7 @@ class Service:
                 continue
             if min(math.dist(pt, q) for q in path) > PERSON_W:
                 continue
-            if any(point_poly_dist(pt, poly) < 0.05 for poly in others) or self.is_static(pt):
+            if any(point_poly_dist(pt, poly) < PERSON_ROBOT for poly in others) or self.is_static(pt):
                 continue
             hits.append(pt)
         if len(hits) < PERSON_N:
@@ -585,7 +588,12 @@ class Service:
                 continue
             path = self.path_of(rid, PERSON_AHEAD)
             hit = self.blocking(rid, path, robots)
-            if hit:
+            seen = getattr(self, 'person_seen', None)
+            if seen is None:
+                seen = self.person_seen = {}
+            seen[rid] = seen.get(rid, 0) + 1 if hit else 0
+            if hit and seen[rid] >= PERSON_SEEN:
+                seen[rid] = 0
                 self.person[rid] = {'phase': 'hold', 'since': now, 'path': path, 'at': hit}
                 node.set_hold('person')
                 node.note(f'서빙 운영: 길 앞에 사람(장애물) ({hit[0]:.2f}, {hit[1]:.2f}) — {PERSON_WAIT_S:.0f} s 기다림', 'warn')
