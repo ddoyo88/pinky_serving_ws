@@ -228,6 +228,28 @@ class Service:
     def stop(self, rid):
         return self.fleet.procs.stop(rid, 'serve_tour')
 
+    def home(self, rid, pickup_wait=60, delay=0.0):
+        """픽업존으로: send the robot to its own pickup spot (put down somewhere else, or after stopping). serve_tour
+        --service drives home first when it starts, so this (re)starts it. Not while it carries a drink."""
+        node = self.fleet.get(rid)
+        st = self.state_of(rid).get('state')
+        if st in ('to_table', 'at_table'):
+            raise RuntimeError(f"{node.robot['name']}: 서빙 중입니다 ({st}) — 먼저 정지하세요")
+        procs = self.fleet.procs
+
+        def go():
+            time.sleep(delay)                      # two robots: never set off together (the second 10 s later)
+            if procs.running(rid, 'serve_tour'):
+                procs.stop(rid, 'serve_tour')
+                for _ in range(40):
+                    if not procs.running(rid, 'serve_tour'):
+                        break
+                    time.sleep(0.25)
+            self.start(rid, pickup_wait)
+            node.note('서빙 운영: 픽업존으로 보냄 (대시보드)')
+        threading.Thread(target=go, daemon=True, name=f'home-{rid}').start()
+        return True
+
     def loaded(self, rid, table, by='대시보드'):
         """음료 올림 (simulator stand-in for the arm): a drink for `table` is on this robot's tray."""
         if table not in self.sides:

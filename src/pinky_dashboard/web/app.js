@@ -555,7 +555,7 @@ function renderService(s) {
     svcSig = sig;
     $('svc-robots').innerHTML = s.robots.map((r) => `<div class="svc-robot" style="--c:${r.color}" id="svc-${r.id}">
       <div class="row"><b style="color:${r.color}">${esc(r.name)}</b> <span class="tag" data-c="st"></span> <span class="muted small" data-c="where"></span>
-        <span style="margin-left:auto"></span><button class="ghost tiny" data-sstart="${r.id}">시작</button><button class="ghost tiny" data-sstop="${r.id}">정지</button></div>
+        <span style="margin-left:auto"></span><button class="ghost tiny" data-sstart="${r.id}">시작</button><button class="ghost tiny" data-sstop="${r.id}">정지</button><button class="primary tiny" data-shome="${r.id}" title="자기 픽업 자리로 돌아감 (서빙 운영을 다시 켬, 음료를 싣고 가는 중에는 안 됨)">픽업존으로</button></div>
       <div class="svc-sim" data-c="sim"><span class="muted small">${v.free ? '음료 올림 →' : '시뮬 · 음료 올림 →'}</span>
         ${v.tables.map((t) => `<button class="primary tiny" data-sload="${r.id}" data-table="${t}">${t}</button>`).join('')}
         <button class="ghost tiny" data-staken="${r.id}" style="margin-left:auto">음료 가져감</button></div>
@@ -637,7 +637,9 @@ $('svc-card').addEventListener('click', (e) => {
   if (b.dataset.sstart) act(b, () => api('/api/service', { action: 'start', robot: b.dataset.sstart }), '서빙 운영 시작');
   if (b.dataset.sstop) act(b, () => api('/api/service', { action: 'stop', robot: b.dataset.sstop }), '서빙 운영 정지');
   if (b.dataset.sload) act(b, () => api('/api/service', { action: 'loaded', robot: b.dataset.sload, table: b.dataset.table }), `음료 올림: ${b.dataset.table} → 출발`);
+  if (b.dataset.shome) act(b, () => api('/api/service', { action: 'home', robot: b.dataset.shome }), '픽업존으로');
   if (b.dataset.sretry) act(b, () => api('/api/service', { action: 'retry', robot: b.dataset.sretry }), '복구 · 다시 시도');
+  if (b.id === 'svc-home') act(b, () => api('/api/service', { action: 'home' }), '두 대 픽업존으로');
   if (b.id === 'svc-locate') act(b, () => api('/api/locate', { action: 'apply' }), '두 대 위치 잡기 (상부 카메라)');
   if (b.dataset.lapply) act(b, () => api('/api/locate', { action: 'apply', robot: b.dataset.lapply }), '위치 잡기 (상부 카메라)');
   if (b.dataset.lcal) act(b, () => api('/api/locate', { action: 'calibrate', robot: b.dataset.lcal }), '마커 맞추기 (지금 Nav2 위치가 맞다고 봄)');

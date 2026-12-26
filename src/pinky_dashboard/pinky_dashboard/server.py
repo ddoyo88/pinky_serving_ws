@@ -284,11 +284,14 @@ class Fleet:
             return self.service.taken(rid)
         if a == 'retry':
             return self.service.retry(rid)
+        if a == 'home':
+            todo = rids if rid else [r for r in rids if self.service.state_of(r).get('state') != 'idle']   # both: skip the one waiting
+            return [self.service.home(r, float(b.get('pickup_wait') or 60), delay=10.0 * i) for i, r in enumerate(todo)]
         if a == 'clear':
             return self.service.clear()
         if a == 'reset_stats':
             return self.service.reset_stats()
-        raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / loaded / taken / retry / clear / reset_stats)')
+        raise ValueError(f'서빙 운영 동작 {a!r} 없음 (start / stop / home / loaded / taken / retry / clear / reset_stats)')
 
     def locate(self, b):
         """상부 카메라 마커로 위치 잡기 (apply) / 지금 AMCL 위치로 마커 맞추기 (calibrate)."""
