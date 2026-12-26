@@ -86,6 +86,7 @@ class CupWatch:
         self.watch = {}       # rid -> the at_table watch
         self.pre = {}         # rid -> {'table', 'img'}: the table before the robot got there
         self.prev_img = {}    # rid -> last picture while driving (for "still")
+        self.zones = {}       # (table, shape) -> the table's part of the picture
         self.done = set()     # (rid, state t) already answered
         self.running = True
         self.error = ''
@@ -135,8 +136,20 @@ class CupWatch:
             return
         if np.hypot(pose[0] - t['x'], pose[1] - t['y']) <= APPROACH_M:
             return                                   # near: keep the one from before
-        if global_change(img, prev) <= STILL_FRAC:
+        # still = the table's own part (not the whole picture: people at the desk and the other robot move all the
+        # time, so a whole-picture test almost never passed -> no baseline from before -> 2026-12-26 T1 missed)
+        zone = self.zone_mask(t, img.shape)
+        if changed(img, prev, zone)[0] <= STILL_FRAC * int(zone.sum()):
             self.pre[rid] = {'table': t['name'], 'img': img}
+
+    def zone_mask(self, t, shape):
+        key = (t['name'], shape)
+        if key not in self.zones:
+            m = 0.005
+            x, y, w, d = t['x'], t['y'], t['w'] / 2 - m, t['h'] / 2 - m
+            sq = [(x - w, y - d), (x + w, y - d), (x + w, y + d), (x - w, y + d)]
+            self.zones[key] = poly_mask(shape, [hull(self.cam, [(a, b, z) for a, b in sq for z in (TABLE_Z, TABLE_Z + CUP_H)])])
+        return self.zones[key]
 
     def tick(self):
         if not self.cam.pose:

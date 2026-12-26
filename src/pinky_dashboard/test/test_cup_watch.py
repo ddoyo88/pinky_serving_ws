@@ -157,3 +157,16 @@ def test_whole_picture_brighter_is_not_taken(monkeypatch):
     lit = [np.clip(scene(cam).astype(int) + 60, 0, 255).astype(np.uint8)] * 12    # light switched on, nothing moved
     run(w, fleet, cam, [scene(cam)] * 10 + lit, monkeypatch)
     assert fleet.service.taken_by == []
+
+
+def test_people_moving_elsewhere_do_not_stop_the_drive_in_baseline(monkeypatch):
+    """2026-12-26 T1: people at the desk (top of the picture) kept moving -> no baseline from before"""
+    w, cam, fleet = make(monkeypatch)
+    busy = []
+    for i in range(4):
+        img = scene(cam, robot=False)
+        cv2.rectangle(img, (100 + 60 * i, 0), (400 + 60 * i, 120), (200, 150, 120), -1)   # someone moving far away
+        busy.append(img)
+    run(w, fleet, cam, busy, monkeypatch, state='to_table', pose=AWAY)
+    run(w, fleet, cam, [scene(cam, cup_on_tray=False, cup_on_table=True)] * 16, monkeypatch)
+    assert fleet.service.taken_by == ['상부 카메라']
