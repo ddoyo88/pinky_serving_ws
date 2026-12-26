@@ -793,7 +793,9 @@ function renderLaunch(s) {
     lnSig = sig;
     $('ln-robots').innerHTML = s.robots.map((r) => {
       const cmds = r.procs._commands;
-      const rows = s.catalog.map((c) => {
+      // 자유 주행 카페 (2026-12-26): 한 대가 음료 하나씩 = 서빙 운영(음료 올림 → 그 테이블)만. 정해진 순서 '서빙 투어'는 안 보임
+      const free = s.fleet && s.fleet.service && s.fleet.service.free;
+      const rows = s.catalog.filter((c) => !(free && c.id === 'serve_tour')).map((c) => {
         const p = r.procs[c.id];
         const state = p ? p.state : null;
         const live = state === 'running' || state === 'stopping';
