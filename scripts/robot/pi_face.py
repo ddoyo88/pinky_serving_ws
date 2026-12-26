@@ -8,7 +8,8 @@ Runs ON THE ROBOT (rclpy, PIL, pinkylib and pinky_emotion are there). The dashbo
     to_table                     -> big table number ("T3") + "테이블로 가는 중"
     at_table                     -> table number + "음료를 가져가세요"
     failed                       -> sad GIF
-Buzzer (pinkylib, --volume 0-100, 0 = off): 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
+Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · 따르르릉 (bicycle bell) every 5 s driving
+forward · 띠리리리 while reversing · 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
 
 LED strip (pinkylib LED, 8 px) = --rgb, the robot's colour. Only one process may own the LCD / LED:
 do not run emotion_server, led_server or the soccer pinky_display.py at the same time.
@@ -66,12 +67,21 @@ def table_card(table, line, rgb):
 
 
 # 소리 (부저, 2026-12-26 사용자 결정): (Hz, s) — 0 Hz = 쉼
-C5, E5, G5 = 523, 659, 784
+C5, E5, G5, C6 = 523, 659, 784, 1047
 SOUNDS = {
-    'arrive': [(E5, 0.18), (C5, 0.30)],                 # 딩동: 테이블 도착 ("음료를 가져가세요")
+    'depart': [(G5, 0.12), (C6, 0.22)],                # 솔-도: 테이블로 출발
+    'arrive': [(E5, 0.18), (C5, 0.30)],                # 딩동: 테이블 도착 ("음료를 가져가세요")
     'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
     'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
+    # 따르르릉 따르르릉: 자전거 벨 (앞으로 가는 동안 BELL_S마다)
+    'bell': [(2400, 0.035), (2000, 0.035)] * 7 + [(0, 0.15)] + [(2400, 0.035), (2000, 0.035)] * 7,
+    # 띠리리리 띠리리리: 후진음 (뒤로 가는 동안 계속)
+    'reverse': [(1200, 0.07), (1000, 0.07)] * 4 + [(0, 0.2)] + [(1200, 0.07), (1000, 0.07)] * 4,
 }
+BELL_S = 5.0          # 앞으로 갈 때 자전거 벨 간격
+REVERSE_S = 0.6       # 후진음 사이 쉼
+MOVING = 0.02         # m/s: 이보다 빠르면 움직이는 중 (odom)
+DRIVING = ('to_table', 'returning', 'moving')
 
 
 def play(notes, volume, log):
@@ -128,6 +138,11 @@ class Face(Node):
         self.gifs = {n: load_gif(n) for n in {a.face, 'sad'}}
         self.frames, self.key, self.lock = self.gifs[a.face], None, threading.Lock()
         self.last_state = None
+        self.state, self.speed, self.once = None, 0.0, None
+        if a.volume > 0:
+            from nav_msgs.msg import Odometry
+            self.create_subscription(Odometry, 'odom', self.on_odom, 10)
+            threading.Thread(target=self.sound_loop, daemon=True).start()
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, 'service/state', self.on_state, qos)
         self.get_logger().info(f'face={a.face} LED {self.rgb}: waiting for service/state')
@@ -138,10 +153,13 @@ class Face(Node):
         except ValueError:
             return
         st, table = s.get('state'), str(s.get('table') or '')
+        self.state = st
         sound = None
         if st != self.last_state:
             if self.last_state is None:     # first (latched) message: no sound for a state from before we started
                 pass
+            elif st == 'to_table':
+                sound = 'depart'
             elif st == 'at_table':
                 sound = 'arrive'
             elif st == 'returning' and s.get('taken'):
@@ -149,9 +167,8 @@ class Face(Node):
             elif st == 'failed':
                 sound = 'fail'
             self.last_state = st
-        if sound and self.a.volume > 0:
-            threading.Thread(target=play, args=(SOUNDS[sound], self.a.volume, self.get_logger().warning),
-                             daemon=True).start()
+        if sound:
+            self.once = sound
         if st == 'to_table' and table:
             key, make = ('go', table), lambda: table_card(table, '테이블로 가는 중', self.rgb)
         elif st == 'at_table' and table:
@@ -163,6 +180,28 @@ class Face(Node):
         if key != self.key:
             with self.lock:
                 self.key, self.frames = key, make()
+
+    def on_odom(self, msg):
+        self.speed = msg.twist.twist.linear.x
+
+    def sound_loop(self):
+        """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the bicycle bell every
+        BELL_S going forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
+        log, last_bell = self.get_logger().warning, 0.0
+        while rclpy.ok():
+            if self.once:
+                name, self.once = self.once, None
+                play(SOUNDS[name], self.a.volume, log)
+                last_bell = time.time()            # no bell right on top of the depart / done sound
+                continue
+            if self.state in DRIVING and self.speed < -MOVING:
+                play(SOUNDS['reverse'], self.a.volume, log)
+                time.sleep(REVERSE_S)
+                continue
+            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > BELL_S:
+                play(SOUNDS['bell'], self.a.volume, log)
+                last_bell = time.time()
+            time.sleep(0.1)
 
     def run(self):
         i, period = 0, 1.0 / self.a.fps
