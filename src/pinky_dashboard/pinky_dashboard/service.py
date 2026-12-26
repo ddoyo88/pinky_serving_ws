@@ -46,6 +46,9 @@ PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the 
 GATE_KEEP_S = 6.0        # s: the pickup area does not change hands again sooner than this
 PLAN_SWAP_S = 8.0
 ON_PATH = 0.14           # m: a standing robot this close to a path is on it (body 0.11 wide; 0.17 passes by)
+ASIDE_ROOM = 0.13        # m: a give-way spot has this much open floor around it (body half 0.055 x 0.10 + margin)
+ASIDE_AWAY = 0.25        # m: ...and is this far from the other robot's path (its next 3 m) and body
+ASIDE_MAX = 0.60         # m: ...and at most this far from the robot (straight line)
 YIELD_COOL_S = 3.0       # s: after going on again, no new 'yield' stop this long        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
@@ -632,7 +635,7 @@ class Service:
                     reason = 'clear'
                 else:
                     y['clear_n'] = 0
-                if not reason and not y['swapped'] and now - y['since'] > PLAN_SWAP_S and pp and y['p0'] \
+                if not reason and not y['swapped'] and not y.get('aside') and now - y['since'] > PLAN_SWAP_S and pp and y['p0'] \
                         and math.dist(pp[0], y['p0']) < 0.03 and in_way(pnode_path := pp, y['path'][0]):
                     del self.yielded[w]             # the waiting one stands in the first one's way: swap once
                     if node.hold == 'yield':
@@ -641,6 +644,11 @@ class Service:
                     continue
             if reason:
                 del self.yielded[w]
+                if y.get('aside') and getattr(node, 'nav_target', None) == 'give_way':
+                    try:                            # still driving aside: stop that first, serve_tour plans from here
+                        node.cancel_goal()
+                    except Exception:               # noqa: BLE001 — already there
+                        pass
                 if node.hold == 'yield':
                     node.set_hold('')
                 if reason == 'clear':
@@ -669,12 +677,76 @@ class Service:
         if not swapped and time.time() < getattr(self, 'yield_cool', {}).get(rid, 0.0):
             return                                 # just let go: give it a moment before stopping it again
         op = self.path_of(other)
+        spot = self.aside_spot(rid, other, path)
         self.yielded[rid] = {'other': other, 'path': path, 'since': time.time(), 'swapped': swapped,
-                             'p0': op[0] if op else None}
+                             'p0': op[0] if op else None, 'aside': spot}
         node.set_hold('yield')
         name = self.fleet.get(other).robot['name']
+        if spot:
+            # move aside into open floor instead of standing in the way (2026-12-26 사용자: 둘이 동시에 움직이게)
+            def go():
+                time.sleep(0.6)                   # serve_tour cancels its own path first
+                try:
+                    if self.yielded.get(rid, {}).get('aside') == spot:
+                        node.go_to('give_way', spot, '비켜 주기')
+                except Exception as error:        # noqa: BLE001 — then it just waits where it is
+                    node.note(f'서빙 운영: 비켜 주기 못 함 ({error}) — 그 자리에서 기다림', 'warn')
+            threading.Thread(target=go, daemon=True, name=f'aside-{rid}').start()
+            node.note(f'서빙 운영: {name}와(과) 갈 길이 겹침 — 넓은 곳 ({spot[0]:.2f}, {spot[1]:.2f})으로 비켜 줌', 'warn')
+            return
         why = '길을 비켜 주려고' if swapped else '먼저 지나가게'
         node.note(f'서빙 운영: {name}와(과) 갈 길이 겹침 — {name}이(가) {why} 미리 기다림', 'warn')
+
+    def open_mask(self):
+        """map cells with ASIDE_ROOM of open floor around them"""
+        m = self.fleet.map
+        if not m or m.get('grid') is None:
+            return None
+        if getattr(self, '_open', None) is None or self._open[0] is not m:
+            import cv2
+            import numpy as np
+            k = max(1, int(round(ASIDE_ROOM / m['info']['resolution'])))
+            occ = (m['grid'] < 128).astype(np.uint8)
+            self._open = (m, cv2.dilate(occ, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))) == 0)
+        return self._open[1]
+
+    def aside_spot(self, rid, other, path):
+        """a spot in open floor near `rid`, well off the other robot's path, reachable without crossing it, facing
+        where `rid` was going — or None (then it waits where it is). Only on an open leg (serve_tour's own path)."""
+        node = self.fleet.get(rid)
+        pose = node.map_pose()
+        mask = self.open_mask()
+        if not pose or mask is None or len(getattr(node, 'route', None) or []) < 2 or not hasattr(node, 'go_to'):
+            return None
+        info = self.fleet.map['info']
+        res, (ox, oy), h = info['resolution'], info['origin'], info['height']
+        theirs = self.path_of(other, 3.0)
+        them = theirs[0]
+        now_gap = math.dist(them, pose[:2])
+        best = None
+        step = 0.05
+        n = int(ASIDE_MAX / step)
+        for i in range(-n, n + 1):
+            for j in range(-n, n + 1):
+                q = (pose[0] + i * step, pose[1] + j * step)
+                d = math.dist(q, pose[:2])
+                if d > ASIDE_MAX or d < 0.08:
+                    continue
+                c, r = int((q[0] - ox) / res), h - 1 - int((q[1] - oy) / res)
+                if not (0 <= r < mask.shape[0] and 0 <= c < mask.shape[1]) or not mask[r, c]:
+                    continue
+                if min(math.dist(q, t) for t in theirs) < ASIDE_AWAY:
+                    continue
+                way = [(pose[0] + (q[0] - pose[0]) * k / 8, pose[1] + (q[1] - pose[1]) * k / 8) for k in range(1, 9)]
+                if any(math.dist(w, them) < min(now_gap, ASIDE_AWAY) for w in way):
+                    continue                       # getting there would go toward the other robot
+                if best is None or d < best[0]:
+                    best = (d, q)
+        if not best:
+            return None
+        goal = path[-1] if len(path) > 1 else pose[:2]
+        q = best[1]
+        return (q[0], q[1], math.atan2(goal[1] - q[1], goal[0] - q[0]))
 
     def near_tick(self, robots):
         """Two robots both moving can meet where neither one's parked stop is in the way (real robots 2026-12-26:

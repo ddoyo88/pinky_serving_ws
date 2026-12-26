@@ -324,3 +324,24 @@ def test_never_drive_into_a_robot_held_on_the_path():
     n['serving2'].plan = line((0.45, 0.55), (0.95, 0.65))                  # straight through serving1
     s.plan_tick(robots)
     assert n['serving2'].hold == 'yield'
+
+
+def test_later_one_moves_aside_into_open_floor(monkeypatch):
+    """2026-12-26 사용자: instead of standing in the way, the later robot drives into open floor and lets the other pass"""
+    import math as m
+    s, n, robots, clock, figure, grid = person_service(monkeypatch)
+    s.open = {'serving1': {'start': 1000.0}, 'serving2': {'start': 1030.0}}
+    sent = []
+    n['serving2'].go_to = lambda name, pose, label: sent.append(pose)
+    n['serving1'].pose, n['serving2'].pose = (0.40, 0.50, 0.0), (0.90, 0.50, 3.14)
+    n['serving1'].plan = line((0.40, 0.50), (1.10, 0.50))                  # head-on along y = 0.50
+    n['serving2'].route = line((0.90, 0.50), (0.30, 0.50))
+    n['serving2'].plan = []
+    robots = {'serving1': {'state': 'to_table'}, 'serving2': {'state': 'returning'}}
+    s.yielded = {}
+    s.plan_tick(robots)
+    y = s.yielded['serving2']
+    assert n['serving2'].hold == 'yield' and y['aside']
+    spot = y['aside']
+    assert min(m.dist(spot[:2], q) for q in s.path_of('serving1', 3.0)) >= 0.25
+    assert m.dist(spot[:2], (0.90, 0.50)) <= 0.60
