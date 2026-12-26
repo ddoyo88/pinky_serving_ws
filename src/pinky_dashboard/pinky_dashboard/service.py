@@ -173,7 +173,11 @@ class Service:
         return table
 
     def stops_of(self, table):
-        """This table's serving stops, the usual one first (serve_T3, then serve_T3_v)."""
+        """This table's serving stops, the usual one first (serve_T3, then serve_T3_v). A table with a fixed stop
+        (cafe_layout use: alt — 2026-12-26: T2 · T5 back in, T3 · T4 side) has only that one."""
+        fixed = (self.free or {}).get('fixed') or {}
+        if table in fixed:
+            return [fixed[table]]
         serves = (self.fleet.map['info'] if self.fleet.map else {}).get('serves', {})
         return sorted((s for s, t in serves.items() if t == table), key=lambda s: (s != f'serve_{table}', s))
 

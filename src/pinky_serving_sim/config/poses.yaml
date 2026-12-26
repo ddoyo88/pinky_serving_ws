@@ -1340,6 +1340,11 @@ free:
     - serve_T6
   - - serve_T6
     - serve_T6_v
+  fixed:
+    T2: serve_T2_v
+    T3: serve_T3_v
+    T4: serve_T4_v
+    T5: serve_T5_v
   bad:
   - serve_T2
   - serve_T5

@@ -409,7 +409,9 @@ def free_layout(out, c):
             out.poses[name] = (round(px, 4), round(py, 4), round(a, 4))
             out.poses[f'front_{name}'] = (round(px + pb * math.cos(a), 4), round(py + pb * math.sin(a), 4), round(a, 4))
     out.free = {'pickups': sorted(n for n in c['zones'] if n.startswith('pickup')), 'back_in': back, 'pickup_back_in': pb,
-                'lanes': lanes, 'conflicts': [list(p) for p in c['loop'].get('conflicts', [])]}
+                'lanes': lanes, 'conflicts': [list(p) for p in c['loop'].get('conflicts', [])],
+                # use: alt -> the dashboard always takes the second stop (사용자 2026-12-26: T2 · T5 back in, T3 · T4 side)
+                'fixed': {n: f'serve_{n}_v' for n, t in c['tables'].items() if t.get('use') == 'alt' and t.get('alt')}}
 
 
 def _pts():

@@ -28,7 +28,7 @@ def test_both_home_leaves_room_for_the_other():
     """layout l (2026-12-26): T2 · T5 가로 not used (lane 41° steep); T1 · T6 세로 leave the neighbour's 세로 free"""
     s = service({'state': 'idle', 'zone': 'pickup_2'})
     assert [s.pick_stop('serving1', f'T{k}') for k in range(1, 7)] == \
-        ['serve_T1_v', 'serve_T2_v', 'serve_T3', 'serve_T4', 'serve_T5_v', 'serve_T6_v']
+        ['serve_T1_v', 'serve_T2_v', 'serve_T3_v', 'serve_T4_v', 'serve_T5_v', 'serve_T6_v']
 
 
 def test_neighbours_both_go():
@@ -53,5 +53,14 @@ def test_t1_blocks_the_other_pickup():
 
 
 def test_far_tables_do_not_interfere():
-    assert service(at('serve_T4')).pick_stop('serving1', 'T3') == 'serve_T3'
     assert service(at('serve_T6')).pick_stop('serving1', 'T2') == 'serve_T2_v'
+    assert service(at('serve_T1_v')).pick_stop('serving1', 'T4') == 'serve_T4_v'
+
+
+def test_fixed_stops():
+    """사용자 2026-12-26: T2 · T5 always back in (세로), T3 · T4 always alongside (옆면) — even when the other stop is
+    clear; T3 + T4 and T2 + T5 then take turns (generate: their stops conflict)"""
+    s = service({'state': 'idle', 'zone': 'pickup_2'})
+    assert [s.stops_of(t) for t in ('T2', 'T3', 'T4', 'T5')] == [['serve_T2_v'], ['serve_T3_v'], ['serve_T4_v'], ['serve_T5_v']]
+    assert service(at('serve_T4_v')).pick_stop('serving1', 'T3') is None
+    assert service(at('serve_T2_v')).pick_stop('serving1', 'T5') is None
