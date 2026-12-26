@@ -9,7 +9,7 @@ Runs ON THE ROBOT (rclpy, PIL, pinkylib and pinky_emotion are there). The dashbo
     at_table                     -> table number + "음료를 가져가세요"
     failed                       -> sad GIF
 Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · '자전거' song (첫 소절) every 5 s driving
-forward · 띠리리리 while reversing · 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
+forward · 엘리제를 위하여 (truck reverse tune) while reversing · 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
 
 LED strip (pinkylib LED, 8 px) = --rgb, the robot's colour. Only one process may own the LCD / LED:
 do not run emotion_server, led_server or the soccer pinky_display.py at the same time.
@@ -82,6 +82,18 @@ def melody(text):
     return out
 
 
+def hz(name):
+    """'E6' / 'D#6' / 'G#5' -> Hz (A4 = 440)"""
+    i = 'C C# D D# E F F# G G# A A# B'.split().index(name[:-1])
+    return 440.0 * 2 ** ((i - 9) / 12 + int(name[-1]) - 4)
+
+
+# 후진음: 엘리제를 위하여 (사용자 2026-12-26) — 모든 음을 같은 길이 · 같은 세기로 또박또박 끊음 (전자 경보음 느낌).
+# 사용자 계이름(E5 D#5 … C4 E4 A4 B4 … E4 G#4 B4 C5)을 한 옥타브 올림: 부저는 낮은 도(262 Hz)가 거의 안 들림
+STACCATO = 0.12       # s per note (+ 0.03 s cut in play())
+REVERSE = [(hz(n), STACCATO) if n != '-' else (0, STACCATO) for n in
+           'E6 D#6 E6 D#6 E6 B5 D6 C6 A5 - C5 E5 A5 B5 - E5 G#5 B5 C6'.split()]
+
 # 주행음: 사용자가 준 '자전거' 악보 (2/4). 첫 소절 "따르릉 따르릉 비켜나세요"만 되풀이 (2.4 s)
 RIDE = melody('미8 솔8 솔4  미8 솔8 솔4  라8 라8 라8 라8  라2')
 RIDE_SONG = melody('미8 솔8 솔4 미8 솔8 솔4 라8 라8 라8 라8 라2 '       # 따르릉 따르릉 비켜나세요
@@ -94,8 +106,7 @@ SOUNDS = {
     'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
     'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
     'ride': RIDE,                                       # 자전거 노래 첫 소절 (앞으로 가는 동안 RIDE_S마다)
-    # 띠리리리 띠리리리: 후진음 (뒤로 가는 동안 계속)
-    'reverse': [(1200, 0.07), (1000, 0.07)] * 4 + [(0, 0.2)] + [(1200, 0.07), (1000, 0.07)] * 4,
+    'reverse': REVERSE,                                 # 엘리제를 위하여 (트럭 후진음, 뒤로 가는 동안 되풀이)
 }
 RIDE_S = 5.0          # 앞으로 갈 때 주행음 시작 간격 (노래 2.4 s + 쉼)
 REVERSE_S = 0.6       # 후진음 사이 쉼
@@ -103,7 +114,7 @@ MOVING = 0.02         # m/s: 이보다 빠르면 움직이는 중 (odom)
 DRIVING = ('to_table', 'returning', 'moving')
 
 
-def play(notes, volume, log):
+def play(notes, volume, log, keep=None):
     """notes on the Pinky buzzer (pinkylib), opened and closed each time like battery_buzzer.py does."""
     try:
         from pinkylib import Buzzer
@@ -114,8 +125,10 @@ def play(notes, volume, log):
     try:
         bz.buzzer_start(1000)
         for freq, dur in notes:
+            if keep and not keep():          # 후진이 끝나면 노래도 바로 멈춤
+                break
             if freq > 0:
-                bz.set_buzzer_freq(freq)
+                bz.set_buzzer_freq(int(round(freq)))
                 bz.set_buzzer_duty(volume)
             else:
                 bz.set_buzzer_duty(0)
@@ -214,7 +227,8 @@ class Face(Node):
                 last_bell = time.time()            # no bell right on top of the depart / done sound
                 continue
             if self.state in DRIVING and self.speed < -MOVING:
-                play(SOUNDS['reverse'], self.a.volume, log)
+                play(SOUNDS['reverse'], self.a.volume, log,
+                     keep=lambda: self.state in DRIVING and self.speed < -MOVING)
                 time.sleep(REVERSE_S)
                 continue
             if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > RIDE_S:
