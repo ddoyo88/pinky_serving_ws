@@ -8,7 +8,7 @@ Runs ON THE ROBOT (rclpy, PIL, pinkylib and pinky_emotion are there). The dashbo
     to_table                     -> big table number ("T3") + "테이블로 가는 중"
     at_table                     -> table number + "음료를 가져가세요"
     failed                       -> sad GIF
-Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · 따르르릉 (bicycle bell) every 5 s driving
+Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · '자전거' song (첫 소절) every 5 s driving
 forward · 띠리리리 while reversing · 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
 
 LED strip (pinkylib LED, 8 px) = --rgb, the robot's colour. Only one process may own the LCD / LED:
@@ -68,17 +68,36 @@ def table_card(table, line, rgb):
 
 # 소리 (부저, 2026-12-26 사용자 결정): (Hz, s) — 0 Hz = 쉼
 C5, E5, G5, C6 = 523, 659, 784, 1047
+NOTE = {'도': 523, '레': 587, '미': 659, '파': 698, '솔': 784, '라': 880, '시': 988}   # 한 옥타브 올림 (부저가 또렷함)
+EIGHTH = 0.15         # s, 8분음표 (play()가 음마다 0.03 s 끊음)
+
+
+def melody(text):
+    """'미8 솔8 솔4' -> [(Hz, s)]: 계이름 + 길이(8 = 8분, 4 = 4분, 2 = 2분, 16 = 16분, 점 = '8.')"""
+    out = []
+    for tok in text.split():
+        name, length = tok[0], tok[1:]
+        beats = {'16': 0.5, '8': 1, '8.': 1.5, '4': 2, '2': 4}[length]
+        out.append((NOTE.get(name, 0), beats * EIGHTH - 0.03))
+    return out
+
+
+# 주행음: 사용자가 준 '자전거' 악보 (2/4). 첫 소절 "따르릉 따르릉 비켜나세요"만 되풀이 (2.4 s)
+RIDE = melody('미8 솔8 솔4  미8 솔8 솔4  라8 라8 라8 라8  라2')
+RIDE_SONG = melody('미8 솔8 솔4 미8 솔8 솔4 라8 라8 라8 라8 라2 '       # 따르릉 따르릉 비켜나세요
+                   '솔8 솔8 솔8 솔8 파8 파8 파8 파8 미8 미8 미8 미8 미2 '  # 자전거가 나갑니다
+                   '미8 솔8 솔8 솔8 미8 솔8 솔4 라8. 라16 미8 미8 솔2 '   # 따르르르릉 저기 가는 저 사람 조심하세요
+                   '파8 파8 파8 파8 미8 미8 미8 미8 레8 레8 솔8 솔8 도2')   # 어물어물 하다가는 큰일납니다
 SOUNDS = {
     'depart': [(G5, 0.12), (C6, 0.22)],                # 솔-도: 테이블로 출발
     'arrive': [(E5, 0.18), (C5, 0.30)],                # 딩동: 테이블 도착 ("음료를 가져가세요")
     'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
     'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
-    # 따르르릉 따르르릉: 자전거 벨 (앞으로 가는 동안 BELL_S마다)
-    'bell': [(2400, 0.035), (2000, 0.035)] * 7 + [(0, 0.15)] + [(2400, 0.035), (2000, 0.035)] * 7,
+    'ride': RIDE,                                       # 자전거 노래 첫 소절 (앞으로 가는 동안 RIDE_S마다)
     # 띠리리리 띠리리리: 후진음 (뒤로 가는 동안 계속)
     'reverse': [(1200, 0.07), (1000, 0.07)] * 4 + [(0, 0.2)] + [(1200, 0.07), (1000, 0.07)] * 4,
 }
-BELL_S = 5.0          # 앞으로 갈 때 자전거 벨 간격
+RIDE_S = 5.0          # 앞으로 갈 때 주행음 시작 간격 (노래 2.4 s + 쉼)
 REVERSE_S = 0.6       # 후진음 사이 쉼
 MOVING = 0.02         # m/s: 이보다 빠르면 움직이는 중 (odom)
 DRIVING = ('to_table', 'returning', 'moving')
@@ -185,8 +204,8 @@ class Face(Node):
         self.speed = msg.twist.twist.linear.x
 
     def sound_loop(self):
-        """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the bicycle bell every
-        BELL_S going forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
+        """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the 자전거 song every
+        RIDE_S going forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
         log, last_bell = self.get_logger().warning, 0.0
         while rclpy.ok():
             if self.once:
@@ -198,8 +217,8 @@ class Face(Node):
                 play(SOUNDS['reverse'], self.a.volume, log)
                 time.sleep(REVERSE_S)
                 continue
-            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > BELL_S:
-                play(SOUNDS['bell'], self.a.volume, log)
+            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > RIDE_S:
+                play(SOUNDS['ride'], self.a.volume, log)
                 last_bell = time.time()
             time.sleep(0.1)
 
