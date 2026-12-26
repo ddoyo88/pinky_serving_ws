@@ -616,9 +616,30 @@ def service_free(a, data, nav, run, where, publish_route, hold):
             return None
         return me
 
+    BACK_OUT_M = 0.15
+
+    def back_out(label, d):
+        """straight back d along the robot's own heading, no turning (Reverse controller; it stops short of
+        anything on the local costmap). Returns how far it actually went."""
+        me = where()
+        if not me:
+            return 0.0
+        n = max(2, int(d / 0.01))
+        pts = [(me[0] - d * math.cos(me[2]) * i / n, me[1] - d * math.sin(me[2]) * i / n, me[2]) for i in range(n + 1)]
+        nav.clearLocalCostmap()
+        r = run(lambda: nav.followPath(path_msg(nav, pts), controller_id='Reverse',
+                                      goal_checker_id='line_goal_checker'), Clock0())
+        moved = where()
+        gone = math.hypot(moved[0] - me[0], moved[1] - me[1]) if moved else 0.0
+        print(f'  {label}: cannot turn here — backed straight out {gone * 1000:.0f} mm ({r})', flush=True)
+        if r == 'held':
+            wait_hold()
+        settle(0.5)
+        return gone
+
     def across(goal, label, tries=15):
         """open leg: navfn path from where the robot is to goal, Free controller (turns to goal's heading at the end)"""
-        stuck, r = None, None
+        stuck, r, backed = None, None, 0
         for attempt in range(tries):
             wait_hold()
             nav.clearGlobalCostmap()                      # only the current scan (stale lidar marks block the middle)
@@ -645,6 +666,14 @@ def service_free(a, data, nav, run, where, publish_route, hold):
                 me = where()
                 print(f'  {label}: controller done at {tuple(round(v, 3) for v in me) if me else None} (try {attempt + 1})', flush=True)
             elif r != 'held':
+                # no room to turn on the spot: back straight out along the heading first (no turning, 15 cm, the
+                # controller stops short of anything) and plan again from there (2026-12-26 사용자: "회전이 안되면
+                # 후진으로라도 쭉 나와도 되지"); twice per leg at most, so it cannot back and forth for ever
+                if backed < 2:
+                    backed += 1
+                    if back_out(label, BACK_OUT_M) > 0.05:
+                        r = None
+                        continue
                 # forwards-only refused (mostly: no room to turn on the spot toward the path): follow the same path
                 # with the Reverse controller, backwards where the path starts behind the robot (2026-12-24 사용자)
                 print(f'  {label}: {r} (try {attempt + 1}) — same path, backwards/forwards without turning first', flush=True)
