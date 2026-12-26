@@ -45,6 +45,7 @@ PERSON_WAIT_S = 5.0      # s: stop this long; still there -> go round it (serve_
 PERSON_COOL_S = 20.0     # s: after going round, no new stop for this long (the detour passes it closely)
 GATE_KEEP_S = 6.0        # s: the pickup area does not change hands again sooner than this
 PLAN_SWAP_S = 8.0
+ON_PATH = 0.14           # m: a standing robot this close to a path is on it (body 0.11 wide; 0.17 passes by)
 YIELD_COOL_S = 3.0       # s: after going on again, no new 'yield' stop this long        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
@@ -620,8 +621,8 @@ class Service:
                 reason = 'parked'
             elif now - y['since'] > PLAN_MAX_S:
                 reason = 'timeout'
-            elif ph and ph != 'yield':
-                reason = 'other held'              # the gate stopped the other one: it is not coming
+            elif ph and ph != 'yield' and not in_way(y['path'], self.path_of(p)[0], ON_PATH):
+                reason = 'other held'              # the gate stopped the other one: it is not coming (and not in the way)
             else:
                 pp = self.path_of(p)
                 if not crossing(y['path'], pp):
@@ -655,8 +656,10 @@ class Service:
         paths = {a: pa, b: pb}
         if in_way(paths[first], paths[later][0]) and not in_way(paths[later], paths[first][0]):
             first, later = later, first             # the later one stands in the first one's way: it goes on
-        if self.fleet.get(first).hold and self.fleet.get(first).hold != 'yield':
-            return                                   # the first one is stopped anyway (gate)
+        fh = self.fleet.get(first).hold
+        if fh and fh != 'yield' and not in_way(paths[later], paths[first][0], ON_PATH):
+            return                                   # the first one is stopped anyway (gate) and not in the way
+        # stopped right on the later one's path: wait anyway — never drive into a standing robot (real 2026-12-26 17:19)
         self.hold_yield(later, first, paths[later])
 
     def hold_yield(self, rid, other, path, swapped=False):
@@ -714,7 +717,7 @@ class Service:
 
     def leg_start(self, rid, st):
         """when `rid` left for the leg it is on: the trip start (to_table) or when it left the table (returning)"""
-        trip = self.open.get(rid) or {}
+        trip = getattr(self, 'open', {}).get(rid) or {}
         t = trip.get('leave') if st.get('state') == 'returning' else trip.get('start')
         return t or st.get('t') or time.time()
 
@@ -761,8 +764,9 @@ class Service:
             d = self.near_home(rid, st) if st.get('state') in ('returning', 'to_table', 'failed') else None
             near[rid] = d is not None and d < GATE_R
         # a robot whose turning space another robot stands in cannot use the area: that other one goes first
-        blk = {rid: self.dock_blocker(rid, robots) for rid, st in robots.items()
-               if st.get('state') in ('returning', 'to_table')}
+        # only a robot coming back needs its turning space: one already leaving drives away from it (real 2026-12-26
+        # 17:18: serving 1 leaving for T1 counted as 'blocked' when serving 2 set off -> held mid-way -> serving 2 hit it)
+        blk = {rid: self.dock_blocker(rid, robots) for rid, st in robots.items() if st.get('state') == 'returning'}
         g = self.gate
         # whoever has the area keeps it at least GATE_KEEP_S (real 2026-12-26 17:04: serving 2 leaving for T4 and serving 1
         # back from T1 blocked each other's turning space -> the area changed hands every 2-6 s, both stop-start)
@@ -776,7 +780,9 @@ class Service:
         if not g:
             inside = [r for r in robots if near.get(r) and not blk.get(r)] or [r for r in robots if near.get(r)]
             if inside:                                    # leaving first (it is on its way out), then the nearer one
+                # leaving first (it is on its way out) — of two leaving, the one that set off first — then the nearer one
                 self.gate = g = min(inside, key=lambda r: (robots[r].get('state') == 'returning',
+                                                           self.leg_start(r, robots[r]) if robots[r].get('state') == 'to_table' else 0,
                                                            self.near_home(r, robots[r]) or 9))
                 self.gate_state = robots[g].get('state')
                 self.gate_since = time.time()

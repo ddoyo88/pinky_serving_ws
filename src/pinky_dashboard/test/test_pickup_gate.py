@@ -300,3 +300,27 @@ def test_area_does_not_flip_between_leaving_and_returning():
     n['serving1'].pose = (0.42, 0.42, 3.1)                     # serving1 crept into serving2's turning space
     s.gate_tick(robots)
     assert s.gate == 'serving2'                               # kept: no hand-over within GATE_KEEP_S
+
+
+def test_robot_already_leaving_is_not_stopped_when_the_other_sets_off():
+    """real 2026-12-26 17:18: serving1 left for T1 (0.4 m out), serving2 set off for T4 14 s later -> serving1 was held
+    mid-way as 'blocked' and serving2 drove into it"""
+    s, n = service()
+    s.open = {'serving1': {'start': 1000.0}, 'serving2': {'start': 1014.0}}
+    n['serving1'].pose, n['serving2'].pose = (0.45, 0.47, 0.8), (0.19, 0.58, 0.0)
+    robots = {'serving1': {'state': 'to_table', 'zone': 'pickup_1'}, 'serving2': {'state': 'idle', 'zone': 'pickup_2'}}
+    s.gate_tick(robots)
+    assert s.gate == 'serving1'
+    n['serving2'].pose = (0.24, 0.58, 0.0)                     # serving2 starts to move out
+    robots['serving2']['state'] = 'to_table'
+    s.gate_tick(robots)
+    assert s.gate == 'serving1' and n['serving1'].hold == '' and n['serving2'].hold == 'gate'
+
+
+def test_never_drive_into_a_robot_held_on_the_path():
+    s, n, robots = crossing_t4_t5()
+    n['serving1'].hold, n['serving1'].plan = 'gate', []                    # serving1 held, standing at (0.70, 0.61)
+    n['serving2'].pose = (0.45, 0.55, 0.3)
+    n['serving2'].plan = line((0.45, 0.55), (0.95, 0.65))                  # straight through serving1
+    s.plan_tick(robots)
+    assert n['serving2'].hold == 'yield'
