@@ -8,7 +8,7 @@ Runs ON THE ROBOT (rclpy, PIL, pinkylib and pinky_emotion are there). The dashbo
     to_table                     -> big table number ("T3") + "테이블로 가는 중"
     at_table                     -> table number + "음료를 가져가세요"
     failed                       -> sad GIF
-Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · '자전거' song (첫 소절) every 5 s driving
+Buzzer (pinkylib, --volume 0-100, 0 = off): 솔-도 leaving for a table · '자전거' song (1절) while driving
 forward · 엘리제를 위하여 (truck reverse tune) while reversing · 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
 
 LED strip (pinkylib LED, 8 px) = --rgb, the robot's colour. Only one process may own the LCD / LED:
@@ -90,28 +90,16 @@ def hz(name):
 
 # 후진음: 엘리제를 위하여 (사용자 2026-12-26) — 모든 음을 같은 길이 · 같은 세기로 또박또박 끊음 (전자 경보음 느낌).
 # 사용자 계이름(E5 D#5 … C4 E4 A4 B4 … E4 G#4 B4 C5)을 한 옥타브 올림: 부저는 낮은 도(262 Hz)가 거의 안 들림
-STACCATO = 0.12       # s per note (+ 0.03 s cut in play())
+STACCATO = 0.22       # s per note (+ 0.03 s cut in play()) = 0.25 s — 0.15 s was too fast (사용자 2026-12-26)
 REVERSE = [(hz(n), STACCATO) if n != '-' else (0, STACCATO) for n in
            'E6 D#6 E6 D#6 E6 B5 D6 C6 A5 - C5 E5 A5 B5 - E5 G#5 B5 C6'.split()]
 
 # 주행음: 사용자가 준 '자전거' 악보 (2/4). 첫 소절 "따르릉 따르릉 비켜나세요"만 되풀이 (2.4 s)
-RIDE = melody('미8 솔8 솔4  미8 솔8 솔4  라8 라8 라8 라8  라2')
-RIDE_SONG = melody('미8 솔8 솔4 미8 솔8 솔4 라8 라8 라8 라8 라2 '       # 따르릉 따르릉 비켜나세요
-                   '솔8 솔8 솔8 솔8 파8 파8 파8 파8 미8 미8 미8 미8 미2 '  # 자전거가 나갑니다
-                   '미8 솔8 솔8 솔8 미8 솔8 솔4 라8. 라16 미8 미8 솔2 '   # 따르르르릉 저기 가는 저 사람 조심하세요
-                   '파8 파8 파8 파8 미8 미8 미8 미8 레8 레8 솔8 솔8 도2')   # 어물어물 하다가는 큰일납니다
-SOUNDS = {
-    'depart': [(G5, 0.12), (C6, 0.22)],                # 솔-도: 테이블로 출발
-    'arrive': [(E5, 0.18), (C5, 0.30)],                # 딩동: 테이블 도착 ("음료를 가져가세요")
-    'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
-    'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
-    'ride': RIDE,                                       # 자전거 노래 첫 소절 (앞으로 가는 동안 RIDE_S마다)
-    'reverse': REVERSE,                                 # 엘리제를 위하여 (트럭 후진음, 뒤로 가는 동안 되풀이)
-}
-RIDE_S = 5.0          # 앞으로 갈 때 주행음 시작 간격 (노래 2.4 s + 쉼)
-REVERSE_S = 0.6       # 후진음 사이 쉼
-MOVING = 0.02         # m/s: 이보다 빠르면 움직이는 중 (odom)
-DRIVING = ('to_table', 'returning', 'moving')
+# 주행음: 동요 '자전거' 1절 (사용자 계이름 2026-12-26, 박자는 사용자 악보 2/4) — 앞으로 가는 동안 끝까지, 1 s 쉬고 다시
+RIDE = melody('미8 솔8 솔4 미8 솔8 솔4 라8 라8 라8 라8 라2 '       # 미솔솔 미솔솔 라라 라라라
+              '솔8 솔8 솔8 솔8 파8 파8 파8 파8 미8 미8 미8 미8 미2 '  # 솔솔솔솔 파파파파 미미미미미
+              '미8 솔8 솔4 미8 솔8 솔4 라8 라8 파8 파8 솔2 '          # 미솔솔 미솔솔 라라파파솔
+              '파8 파8 파8 파8 미8 미8 미8 미8 레8 레8 솔8 솔8 도2')   # 파파파파 미미미미 레레솔솔도
 
 
 def play(notes, volume, log, keep=None):
@@ -124,6 +112,7 @@ def play(notes, volume, log, keep=None):
         return
     try:
         bz.buzzer_start(1000)
+        t = time.monotonic()           # keep the beat on the clock: a late wake-up does not stretch the next notes
         for freq, dur in notes:
             if keep and not keep():          # 후진이 끝나면 노래도 바로 멈춤
                 break
@@ -132,9 +121,11 @@ def play(notes, volume, log, keep=None):
                 bz.set_buzzer_duty(volume)
             else:
                 bz.set_buzzer_duty(0)
-            time.sleep(dur)
+            t += dur
+            time.sleep(max(0.0, t - time.monotonic()))
             bz.set_buzzer_duty(0)
-            time.sleep(0.03)
+            t += 0.03
+            time.sleep(max(0.0, t - time.monotonic()))
         bz.buzzer_stop()
     except Exception as e:      # noqa: BLE001
         log(f'buzzer: {e}')
@@ -170,7 +161,7 @@ class Face(Node):
         self.gifs = {n: load_gif(n) for n in {a.face, 'sad'}}
         self.frames, self.key, self.lock = self.gifs[a.face], None, threading.Lock()
         self.last_state = None
-        self.state, self.speed, self.once = None, 0.0, None
+        self.state, self.speed, self.once, self.playing = None, 0.0, None, False
         if a.volume > 0:
             from nav_msgs.msg import Odometry
             self.create_subscription(Odometry, 'odom', self.on_odom, 10)
@@ -216,35 +207,47 @@ class Face(Node):
     def on_odom(self, msg):
         self.speed = msg.twist.twist.linear.x
 
+    def tune(self, name, **kw):
+        self.playing = True
+        try:
+            play(SOUNDS[name], self.a.volume, self.get_logger().warning, **kw)
+        finally:
+            self.playing = False
+
     def sound_loop(self):
-        """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the 자전거 song every
-        RIDE_S going forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
+        """one buzzer: event sounds first (출발 · 도착 · 완료 · 실패), then while driving the 자전거 song going
+        forward or the reverse beep going backwards (odom speed; standing still = quiet)."""
         log, last_bell = self.get_logger().warning, 0.0
         while rclpy.ok():
             if self.once:
                 name, self.once = self.once, None
-                play(SOUNDS[name], self.a.volume, log)
+                self.tune(name)
                 last_bell = time.time()            # no bell right on top of the depart / done sound
                 continue
             if self.state in DRIVING and self.speed < -MOVING:
-                play(SOUNDS['reverse'], self.a.volume, log,
-                     keep=lambda: self.state in DRIVING and self.speed < -MOVING)
+                self.tune('reverse', keep=lambda: self.state in DRIVING and self.speed < -MOVING)
                 time.sleep(REVERSE_S)
                 continue
-            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > RIDE_S:
-                play(SOUNDS['ride'], self.a.volume, log)
+            if self.state in DRIVING and self.speed > MOVING and time.time() - last_bell > RIDE_REST_S:
+                # stops when the drive is over (arrived / waiting) or the robot starts backing up (-> 후진음)
+                self.tune('ride', keep=lambda: self.state in DRIVING and self.speed > -MOVING)
                 last_bell = time.time()
             time.sleep(0.1)
 
     def run(self):
-        i, period = 0, 1.0 / self.a.fps
+        i, period, shown, shown_key = 0, 1.0 / self.a.fps, None, None
         while rclpy.ok():
             rclpy.spin_once(self, timeout_sec=0.0)
             with self.lock:
-                frames = self.frames
-            self.lcd.img_show(frames[i % len(frames)])
+                frames, key = self.frames, self.key
+            # the LCD is written over SPI from Python: while a tune plays, or for a still picture already shown,
+            # do not redraw — redrawing the table card every 0.3 s broke the tune's beat while driving (2026-12-26)
+            frame = frames[i % len(frames)]
+            if frame is not shown and (not self.playing or key != shown_key):   # a new screen always goes
+                self.lcd.img_show(frame)
+                shown, shown_key = frame, key
             i += 1
-            time.sleep(period if len(frames) > 1 else 0.3)
+            time.sleep(period if len(frames) > 1 else 0.1)
 
     def close(self):
         try:
