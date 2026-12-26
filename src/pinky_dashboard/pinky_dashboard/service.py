@@ -29,6 +29,11 @@ NEAR_HOLD_M = 0.10       # m: two moving robots' bodies closer than this -> the 
 NEAR_FREE_M = 0.18       # m: ...and goes again when they are this far apart (or the other has parked)
 NEAR_SWAP_S = 15.0       # s: still this close after this long (the later one stands in the way) -> swap once
 NEAR_MAX_S = 60.0
+PLAN_AHEAD = 1.0         # m of each moving robot's Nav2 plan compared (both robots, every tick)
+PLAN_D = 0.20            # m: plan points closer than this (body 0.195 x 0.11 m; T5 stop - T4 lane 0.24 m apart) ...
+PLAN_COS = 0.5           # ...going across or against each other (direction cosine below this; following = Nav2's job)
+PLAN_MAX_S = 45.0        # s: a robot waits at most this long for the other one's path to clear
+PLAN_SWAP_S = 8.0        # s: the one going first has not moved and the waiting one is in its way -> swap once
 DOCK_R = 0.20           # m: a robot turns in front of its pickup spot within this of the front pose (body 0.163 + margin)
 FOOTPRINT = ((0.042, 0.055), (0.042, -0.055), (-0.153, -0.055), (-0.153, 0.055))
 KEEP = 200              # trip records kept
@@ -126,6 +131,40 @@ def point_poly_dist(pt, poly):
         best = min(best, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
     return best
 
+
+
+def _dirs(pts):
+    """unit direction at each point of a path (a one-point path, standing, has none)"""
+    out = []
+    for k in range(len(pts)):
+        a, b = (pts[k], pts[k + 1]) if k + 1 < len(pts) else (pts[k - 1], pts[k]) if k else (None, None)
+        if a is None:
+            out.append(None)
+            continue
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        n = math.hypot(dx, dy)
+        out.append((dx / n, dy / n) if n > 1e-6 else None)
+    return out
+
+
+def crossing(pa, pb, d=PLAN_D, cos=PLAN_COS):
+    """two paths come within d of each other going across / against each other (a standing robot = across)"""
+    if not pa or not pb:
+        return False
+    da, db = _dirs(pa), _dirs(pb)
+    gap = math.dist(pa[0], pb[0]) - 0.02          # only where they get closer than they are now (not moving apart)
+    for i, p in enumerate(pa):
+        for j, q in enumerate(pb):
+            if abs(p[0] - q[0]) < d and abs(p[1] - q[1]) < d and math.dist(p, q) < min(d, gap):
+                u, v = da[i], db[j]
+                if u is None or v is None or u[0] * v[0] + u[1] * v[1] < cos:
+                    return True
+    return False
+
+
+def in_way(path, pt, d=PLAN_D):
+    """the point (a robot) lies on the path, past its first 5 cm"""
+    return any(math.dist(p, pt) < d for p in path[1:] if math.dist(p, path[0]) > 0.05)
 
 class Service:
     def __init__(self, fleet):
@@ -386,6 +425,7 @@ class Service:
                 self.fleet.get(rid).tray_loaded(table, by, stop)
         if self.free:
             self.gate_tick(robots)
+            self.plan_tick(robots)
             self.near_tick(robots)
         crossing = [r for r, o in robots.items() if o.get('state') == 'waiting_cross']
         if len(crossing) > 1 and time.time() - self.sent.get('deadlock', 0) > 30:
@@ -416,6 +456,79 @@ class Service:
         poses = (self.fleet.map['info'] if self.fleet.map else {}).get('poses', {})
         p = poses.get(st.get('stop') if st.get('state') == 'to_table' else st.get('zone') or '')
         return (p['x'], p['y']) if p else None
+
+    def path_of(self, rid):
+        """the next PLAN_AHEAD m the robot will drive (its Nav2 plan), or just where it is (reverse leg, standing)"""
+        node = self.fleet.get(rid)
+        pose = node.map_pose()
+        if not pose:
+            return []
+        rp = getattr(node, 'remaining_plan', None)
+        return (rp(pose, PLAN_AHEAD) if rp else []) or [tuple(pose[:2])]
+
+    def plan_tick(self, robots):
+        """Two moving robots whose next metre of path crosses (or runs against) the other's: the one that left
+        later waits where it is (traffic/hold 'yield') BEFORE they get close, and goes on as soon as the other
+        one's path no longer crosses its own (real robots 2026-12-26: T4 lane exit x T5 front, bumped twice; the
+        'near' rule stopped them at 7-8 cm, too late). Both keep moving whenever their paths do not cross."""
+        if not hasattr(self, 'yielded'):
+            self.yielded = {}
+        moving = [r for r, st in robots.items() if st.get('state') in ('to_table', 'returning')]
+        now = time.time()
+        for w in list(self.yielded):                 # let go
+            y = self.yielded[w]
+            p = y['other']
+            node, pnode = self.fleet.get(w), self.fleet.get(p)
+            ph = pnode.hold
+            reason = None
+            if w not in moving or p not in moving:
+                reason = 'parked'
+            elif now - y['since'] > PLAN_MAX_S:
+                reason = 'timeout'
+            elif ph and ph != 'yield':
+                reason = 'other held'              # the gate stopped the other one: it is not coming
+            else:
+                pp = self.path_of(p)
+                if not crossing(y['path'], pp):
+                    reason = 'clear'
+                elif not y['swapped'] and now - y['since'] > PLAN_SWAP_S and pp and y['p0'] \
+                        and math.dist(pp[0], y['p0']) < 0.03 and in_way(pnode_path := pp, y['path'][0]):
+                    del self.yielded[w]             # the waiting one stands in the first one's way: swap once
+                    if node.hold == 'yield':
+                        node.set_hold('')
+                    self.hold_yield(p, w, pnode_path, swapped=True)
+                    continue
+            if reason:
+                del self.yielded[w]
+                if node.hold == 'yield':
+                    node.set_hold('')
+                if reason == 'clear':
+                    node.note(f'서빙 운영: {pnode.robot["name"]}의 길이 비켜서 다시 출발')
+        if len(moving) != 2 or self.yielded:
+            return
+        a, b = moving
+        pa, pb = self.path_of(a), self.path_of(b)
+        if not crossing(pa, pb):
+            return
+        first, later = sorted(moving, key=lambda r: self.leg_start(r, robots[r]))
+        paths = {a: pa, b: pb}
+        if in_way(paths[first], paths[later][0]) and not in_way(paths[later], paths[first][0]):
+            first, later = later, first             # the later one stands in the first one's way: it goes on
+        if self.fleet.get(first).hold and self.fleet.get(first).hold != 'yield':
+            return                                   # the first one is stopped anyway (gate)
+        self.hold_yield(later, first, paths[later])
+
+    def hold_yield(self, rid, other, path, swapped=False):
+        node = self.fleet.get(rid)
+        if node.hold:                              # held already (pickup gate / near)
+            return
+        op = self.path_of(other)
+        self.yielded[rid] = {'other': other, 'path': path, 'since': time.time(), 'swapped': swapped,
+                             'p0': op[0] if op else None}
+        node.set_hold('yield')
+        name = self.fleet.get(other).robot['name']
+        why = '길을 비켜 주려고' if swapped else '먼저 지나가게'
+        node.note(f'서빙 운영: {name}와(과) 갈 길이 겹침 — {name}이(가) {why} 미리 기다림', 'warn')
 
     def near_tick(self, robots):
         """Two robots both moving can meet where neither one's parked stop is in the way (real robots 2026-12-26:
@@ -537,4 +650,5 @@ class Service:
                 del self.gated[rid]
                 if want:                                 # held too long: let it go (its own recovery takes over)
                     self.gate_skip.add(rid)
-                self.fleet.get(rid).set_hold('')
+                if self.fleet.get(rid).hold in ('gate', ''):
+                    self.fleet.get(rid).set_hold('')

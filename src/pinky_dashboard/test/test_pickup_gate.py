@@ -1,4 +1,6 @@
 """Pickup area, one robot at a time (free driving, ADR-04): who is held, per leg (2026-12-26)."""
+import math
+
 from pinky_dashboard.service import Service
 
 POSES = {'front_pickup_1': {'x': 0.388, 'y': 0.38}, 'front_pickup_2': {'x': 0.388, 'y': 0.58}}
@@ -6,7 +8,10 @@ POSES = {'front_pickup_1': {'x': 0.388, 'y': 0.38}, 'front_pickup_2': {'x': 0.38
 
 class Node:
     def __init__(self, name):
-        self.robot, self.pose, self.hold = {'name': name}, None, ''
+        self.robot, self.pose, self.hold, self.plan = {'name': name}, None, '', []
+
+    def remaining_plan(self, pose, ahead=None):
+        return self.plan
 
     def map_pose(self):
         return self.pose
@@ -141,4 +146,62 @@ def test_the_first_one_held_by_the_pickup_gate_lets_the_later_one_go():
     s.near_tick(robots)
     assert n['serving2'].hold == '' and n['serving1'].hold == 'gate'
     s.near_tick(robots)
+    assert n['serving2'].hold == ''
+
+
+def line(a, b, step=0.05):
+    n = max(1, int(math.dist(a, b) / step))
+    return [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
+
+
+def crossing_t4_t5():
+    """serving1 left first along the north aisle for the T4 side lane, serving2 30 s later along the middle for the
+    T5 front: the T4 lane and the T5 front are 0.16 m apart (real robots bumped there twice, 2026-12-26)"""
+    s, n = near_service()
+    n['serving1'].pose, n['serving2'].pose = (0.70, 0.61, 0.0), (0.60, 0.44, 0.0)
+    n['serving1'].plan = line((0.70, 0.61), (1.02, 0.61)) + line((1.02, 0.61), (1.115, 0.34))[1:]
+    n['serving2'].plan = line((0.60, 0.44), (0.92, 0.44))
+    s.open = {'serving1': {'start': 1000.0}, 'serving2': {'start': 1030.0}}
+    robots = {'serving1': {'state': 'to_table', 'stop': 'serve_T4_v', 'zone': 'pickup_1'},
+              'serving2': {'state': 'to_table', 'stop': 'serve_T5_v', 'zone': 'pickup_2'}}
+    return s, n, robots
+
+
+def test_paths_cross_the_later_one_waits_before_they_meet():
+    s, n, robots = crossing_t4_t5()
+    gap = math.dist(n['serving1'].pose[:2], n['serving2'].pose[:2])
+    s.plan_tick(robots)
+    assert gap > 0.19 and n['serving2'].hold == 'yield' and n['serving1'].hold == ''
+    n['serving2'].plan = []                                               # stopped: no Nav2 plan
+    s.plan_tick(robots)
+    assert n['serving2'].hold == 'yield'                                  # serving1 still to come
+    n['serving1'].pose = (1.115, 0.30, -1.571)                            # down the T4 lane
+    n['serving1'].plan = line((1.115, 0.30), (1.115, 0.19))
+    s.plan_tick(robots)
+    assert n['serving2'].hold == ''
+
+
+def test_side_by_side_same_way_both_keep_going():
+    s, n, robots = crossing_t4_t5()
+    n['serving1'].plan = line((0.70, 0.61), (1.30, 0.61))                 # both going east, 0.17 m apart
+    n['serving2'].plan = line((0.60, 0.44), (1.20, 0.44))
+    s.plan_tick(robots)
+    assert n['serving1'].hold == '' and n['serving2'].hold == ''
+
+
+def test_moving_apart_is_not_a_crossing():
+    s, n, robots = crossing_t4_t5()
+    n['serving1'].pose, n['serving2'].pose = (0.80, 0.61, 0.0), (0.80, 0.45, 3.14)
+    n['serving1'].plan = line((0.80, 0.61), (1.30, 0.61))
+    n['serving2'].plan = line((0.80, 0.45), (0.30, 0.45))
+    s.plan_tick(robots)
+    assert n['serving1'].hold == '' and n['serving2'].hold == ''
+
+
+def test_first_one_stopped_by_the_gate_lets_the_waiting_one_go():
+    s, n, robots = crossing_t4_t5()
+    s.plan_tick(robots)
+    assert n['serving2'].hold == 'yield'
+    n['serving1'].hold = 'gate'
+    s.plan_tick(robots)
     assert n['serving2'].hold == ''
