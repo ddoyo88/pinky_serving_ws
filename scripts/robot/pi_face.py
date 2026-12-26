@@ -8,6 +8,7 @@ Runs ON THE ROBOT (rclpy, PIL, pinkylib and pinky_emotion are there). The dashbo
     to_table                     -> big table number ("T3") + "테이블로 가는 중"
     at_table                     -> table number + "음료를 가져가세요"
     failed                       -> sad GIF
+Buzzer (pinkylib, --volume 0-100, 0 = off): 딩동 at the table · 도-미-솔 when the drink was taken · 삑 삑 on failure
 
 LED strip (pinkylib LED, 8 px) = --rgb, the robot's colour. Only one process may own the LCD / LED:
 do not run emotion_server, led_server or the soccer pinky_display.py at the same time.
@@ -64,6 +65,44 @@ def table_card(table, line, rgb):
     return [img]
 
 
+# 소리 (부저, 2026-12-26 사용자 결정): (Hz, s) — 0 Hz = 쉼
+C5, E5, G5 = 523, 659, 784
+SOUNDS = {
+    'arrive': [(E5, 0.18), (C5, 0.30)],                 # 딩동: 테이블 도착 ("음료를 가져가세요")
+    'done': [(C5, 0.12), (E5, 0.12), (G5, 0.32)],      # 도 미 솔: 받음 확인 = 서빙 완료
+    'fail': [(880, 0.10), (0, 0.08), (880, 0.10)],     # 삑 삑: 실패
+}
+
+
+def play(notes, volume, log):
+    """notes on the Pinky buzzer (pinkylib), opened and closed each time like battery_buzzer.py does."""
+    try:
+        from pinkylib import Buzzer
+        bz = Buzzer()
+    except Exception as e:      # noqa: BLE001 — busy / no GPIO: no sound, the screen still works
+        log(f'buzzer not available: {e}')
+        return
+    try:
+        bz.buzzer_start(1000)
+        for freq, dur in notes:
+            if freq > 0:
+                bz.set_buzzer_freq(freq)
+                bz.set_buzzer_duty(volume)
+            else:
+                bz.set_buzzer_duty(0)
+            time.sleep(dur)
+            bz.set_buzzer_duty(0)
+            time.sleep(0.03)
+        bz.buzzer_stop()
+    except Exception as e:      # noqa: BLE001
+        log(f'buzzer: {e}')
+    finally:
+        try:
+            bz.close()
+        except Exception:       # noqa: BLE001
+            pass
+
+
 class Face(Node):
     def __init__(self, a):
         super().__init__('pinky_serving_face')
@@ -88,6 +127,7 @@ class Face(Node):
             self.get_logger().warning(f'LED not available: {e}')
         self.gifs = {n: load_gif(n) for n in {a.face, 'sad'}}
         self.frames, self.key, self.lock = self.gifs[a.face], None, threading.Lock()
+        self.last_state = None
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, 'service/state', self.on_state, qos)
         self.get_logger().info(f'face={a.face} LED {self.rgb}: waiting for service/state')
@@ -98,6 +138,20 @@ class Face(Node):
         except ValueError:
             return
         st, table = s.get('state'), str(s.get('table') or '')
+        sound = None
+        if st != self.last_state:
+            if self.last_state is None:     # first (latched) message: no sound for a state from before we started
+                pass
+            elif st == 'at_table':
+                sound = 'arrive'
+            elif st == 'returning' and s.get('taken'):
+                sound = 'done'
+            elif st == 'failed':
+                sound = 'fail'
+            self.last_state = st
+        if sound and self.a.volume > 0:
+            threading.Thread(target=play, args=(SOUNDS[sound], self.a.volume, self.get_logger().warning),
+                             daemon=True).start()
         if st == 'to_table' and table:
             key, make = ('go', table), lambda: table_card(table, '테이블로 가는 중', self.rgb)
         elif st == 'at_table' and table:
@@ -132,6 +186,7 @@ class Face(Node):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--volume', type=int, default=50, help='buzzer duty 0-100 (0 = no sound)')
     ap.add_argument('--face', default='happy',
                     help='pinky_emotion GIF while waiting: angry basic bored fun happy hello interest sad')
     ap.add_argument('--rgb', default='255,180,0', help='LED strip colour r,g,b (0-255)')
